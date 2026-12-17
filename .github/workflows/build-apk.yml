@@ -23,21 +23,69 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Build APK
+      - name: Build APK (Linux)
         run: |
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          export LOCALAPPDATA=""
-          export USERPROFILE="$HOME"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            mkdir -p "$HOME/.android"
-            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          set -euo pipefail
+          SDK="$ANDROID_HOME"
+          BT="$SDK/build-tools/36.0.0"
+          PLATFORM="$SDK/platforms/android-36/android.jar"
+          MIN_SDK=26
+          TARGET_SDK=36
+          OUT=build
+          APK_NAME=amazfitnav-debug.apk
+
+          rm -rf "$OUT"
+          mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" keystore
+
+          echo "==> aapt2 compile"
+          "$BT/aapt2" compile --dir app/res -o "$OUT/res.zip"
+
+          echo "==> aapt2 link"
+          "$BT/aapt2" link \
+            -o "$OUT/app-unsigned.apk" \
+            -I "$PLATFORM" \
+            --manifest app/AndroidManifest.xml \
+            -R "$OUT/res.zip" \
+            --java "$OUT/gen" \
+            --min-sdk-version "$MIN_SDK" \
+            --target-sdk-version "$TARGET_SDK" \
+            --auto-add-overlay
+
+          echo "==> javac"
+          find app/src "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
+          javac -nowarn -source 17 -target 17 \
+            -classpath "$PLATFORM:$OUT/gen" \
+            -d "$OUT/classes" \
+            @"$OUT/sources.txt"
+
+          echo "==> d8"
+          find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
+          "$BT/d8" --lib "$PLATFORM" --min-api "$MIN_SDK" \
+            --output "$OUT/dex" @"$OUT/classes.txt"
+
+          echo "==> package dex"
+          python3 -c "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1],'a',zipfile.ZIP_DEFLATED); z.write(sys.argv[2],'classes.dex'); z.close()" \
+            "$OUT/app-unsigned.apk" "$OUT/dex/classes.dex"
+
+          echo "==> zipalign"
+          "$BT/zipalign" -f -p 4 "$OUT/app-unsigned.apk" "$OUT/app-aligned.apk"
+
+          echo "==> generate debug keystore"
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -keystore keystore/debug.keystore -storepass android \
+              -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
-          chmod +x build.sh
-          ./build.sh
-          ls -lh build/
+
+          echo "==> apksigner"
+          "$BT/apksigner" sign \
+            --ks keystore/debug.keystore --ks-pass pass:android \
+            --key-pass pass:android --out "$OUT/$APK_NAME" \
+            "$OUT/app-aligned.apk"
+          "$BT/apksigner" verify --print-certs "$OUT/$APK_NAME"
+
+          echo "==> built $OUT/$APK_NAME"
+          ls -lh "$OUT/$APK_NAME"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
