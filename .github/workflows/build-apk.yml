@@ -1,9 +1,7 @@
-name: Build AmazfitNav APK
+name: Build Watch Maps APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main, master ]
 
 jobs:
   build:
@@ -32,7 +30,7 @@ jobs:
           MIN_SDK=26
           TARGET_SDK=36
           OUT=build
-          APK_NAME=amazfitnav-debug.apk
+          APK_NAME=watch-maps-debug.apk
 
           rm -rf "$OUT"
           mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" keystore
@@ -90,5 +88,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: amazfitnav-debug-apk
-          path: build/*.apk
+          name: watch-maps-debug-apk
+          path: build/watch-maps-debug.apk
