@@ -6,29 +6,32 @@ import android.service.notification.StatusBarNotification;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Understands Google Maps' turn-by-turn notification.
+ * Understands Google Maps' turn-by-turn notification across Android 10-16.
  *
- * Ground truth (captured from this phone, Android 16, Maps as of 2026-10):
- *   channel=1_foreground_1  category=navigation
- *   flags=ONGOING_EVENT|FOREGROUND_SERVICE|PROMOTED_ONGOING|SILENT
- *   android.title      -> maneuver  ("Head northwest on Jl. ...")
- *   android.subText    -> ETA       ("Arrive 11:26 PM")
- *   android.text/bigText -> null    (distance is *not* a plain string)
- *   android.progress / progressMax / progressSegments carry the route geometry
+ * - Android 16 (Live Updates): progressSegments carries distance, title=maneuver, subText=ETA.
+ * - Android 10-15 (Classic):   title may be distance-only ("200 m") with street/maneuver in
+ *                              text/bigText/textLines, or combined ("200 m · Jl. ...").
  */
 public final class MapsParser {
 
     public static final String MAPS_PKG = "com.google.android.apps.maps";
-    /** Maps' navigation channel. Also used as the "this is navigation" signal. */
+    /** Maps' navigation channel on newer builds. */
     public static final String NAV_CHANNEL = "1_foreground_1";
 
-    // ProgressStyle keys live in Notification.ProgressStyle; use literals so this
-    // compiles against any android.jar and still reads them on-device.
-    private static final java.util.regex.Pattern INLINE_DISTANCE = java.util.regex.Pattern
-            .compile("^([0-9][0-9.,]*\\s*(?:km|m|mi|ft))\\s*(?:\u00b7|\u2022|\\||-)?\\s*(.*)$");
+    private static final Pattern INLINE_DISTANCE = Pattern.compile(
+            "^([0-9][0-9.,]*\\s*(?:km|m|mi|ft|yd))\\s*(?:\u00b7|\u2022|\\||-|–|—)?\\s*(.*)$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern DISTANCE_TOKEN = Pattern.compile(
+            "([0-9]+(?:[.,][0-9]+)?)\\s*(km|m|mi|ft|yd)\\b",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private static final String EXTRA_PROGRESS_SEGMENTS = "android.progressSegments";
     private static final String EXTRA_SEGMENT_NAME = "android.progressSegment.name";
@@ -65,8 +68,34 @@ public final class MapsParser {
         if (sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) return false;
         Notification n = sbn.getNotification();
         if (n == null) return false;
-        if (NAV_CHANNEL.equals(n.getChannelId())) return true;
-        return Notification.CATEGORY_NAVIGATION.equals(n.category);
+
+        // 1. Android 16 / Standard Navigation signals
+        String ch = n.getChannelId();
+        if (NAV_CHANNEL.equals(ch)) return true;
+        if (Notification.CATEGORY_NAVIGATION.equals(n.category)) return true;
+
+        // 2. Fallback Android 10-15: channel name mengandung "nav"
+        if (ch != null && ch.toLowerCase(Locale.ROOT).contains("nav")) return true;
+
+        // 3. Fallback Android 10-15: notifikasi ongoing Maps yang berisi jarak / ETA / progress
+        boolean isOngoing = (n.flags & Notification.FLAG_ONGOING_EVENT) != 0
+                || (n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
+        if (isOngoing && n.extras != null) {
+            Bundle e = n.extras;
+            if (e.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0) return true;
+            String title = text(e.getCharSequence(Notification.EXTRA_TITLE));
+            String plain = text(e.getCharSequence(Notification.EXTRA_TEXT));
+            String big = text(e.getCharSequence(Notification.EXTRA_BIG_TEXT));
+            String sub = text(e.getCharSequence(Notification.EXTRA_SUB_TEXT));
+            String combined = (title + " " + plain + " " + big + " " + sub).toLowerCase(Locale.ROOT);
+            if (looksLikeDistance(combined)) return true;
+            if (combined.contains("mnt") || combined.contains("min")
+                    || combined.contains("tiba") || combined.contains("arrive")
+                    || combined.contains("eta")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static NavInfo parse(StatusBarNotification sbn) {
@@ -75,34 +104,42 @@ public final class MapsParser {
         if (n == null) return info;
 
         Bundle e = n.extras != null ? n.extras : new Bundle();
-        info.instruction = text(e.getCharSequence(Notification.EXTRA_TITLE));
-        info.eta = text(e.getCharSequence(Notification.EXTRA_SUB_TEXT));
 
-        // Some Maps states fold the distance into the title itself, e.g.
-        // "3.7 km · Jl. Antapani City Mas III No.12". Pull it out before anything else.
-        java.util.regex.Matcher inline = INLINE_DISTANCE.matcher(info.instruction);
-        if (inline.matches()) {
-            info.distance = inline.group(1).replace(" ", "");
-            info.distanceToTurnMeters = metersFrom(inline.group(1));
-            String rest = inline.group(2).trim();
-            if (!rest.isEmpty()) info.instruction = rest;
-        }
+        String title = text(e.getCharSequence(Notification.EXTRA_TITLE));
+        if (title.isEmpty()) title = text(e.getCharSequence(Notification.EXTRA_TITLE_BIG));
 
-        // Some Maps builds put the remaining distance in text/bigText instead.
         String plain = text(e.getCharSequence(Notification.EXTRA_TEXT));
         String big = text(e.getCharSequence(Notification.EXTRA_BIG_TEXT));
-        if (plain.isEmpty()) plain = big;
+        String line0 = firstTextLine(e);
+        String body = !plain.isEmpty() ? plain : (!big.isEmpty() ? big : line0);
 
+        String sub = text(e.getCharSequence(Notification.EXTRA_SUB_TEXT));
+        if (sub.isEmpty()) sub = text(e.getCharSequence(Notification.EXTRA_INFO_TEXT));
+
+        info.instruction = title;
+        info.eta = sub;
+
+        // 1. Cek jika title memuat jarak di depan, mis. "200 m · Jl. Pemuda" atau hanya "200 m" (Android 10-15)
+        Matcher inlineTitle = INLINE_DISTANCE.matcher(title);
+        if (inlineTitle.matches()) {
+            info.distance = compactDistanceToken(inlineTitle.group(1));
+            info.distanceToTurnMeters = metersFrom(inlineTitle.group(1));
+            String rest = inlineTitle.group(2).trim();
+            if (!rest.isEmpty()) {
+                info.instruction = rest;
+            } else if (!body.isEmpty()) {
+                // Title cuma berisi jarak ("200 m"), jadi instruksi/nama jalan ada di EXTRA_TEXT / BIG_TEXT
+                info.instruction = body;
+                body = "";
+            }
+        }
+
+        // 2. Jalur Android 16: progressSegments
         int progress = e.getInt(Notification.EXTRA_PROGRESS, 0);
         int progressMax = e.getInt(Notification.EXTRA_PROGRESS_MAX, 0);
 
-        // The route is split into legs; segment[0] is the leg we are on right now, so
-        // (length - progress) is exactly "how far until the next turn".
         int legLength = firstSegmentLength(e);
         if (legLength > 0 && info.distanceToTurnMeters < 0) {
-            // Maps reports progress against the current leg (and, at nav start, a
-            // meaningless 0). Only subtract it while it is actually inside the leg,
-            // otherwise the first instruction reads "0 m".
             int covered = (progress > 0 && progress < legLength) ? progress : 0;
             info.distanceToTurnMeters = legLength - covered;
         }
@@ -111,10 +148,47 @@ public final class MapsParser {
             if (remaining > 0) info.totalRemainingMeters = remaining;
         }
 
-        if (!plain.isEmpty() && looksLikeDistance(plain)) {
-            info.distance = plain;
-            if (info.distanceToTurnMeters < 0) info.distanceToTurnMeters = metersFrom(plain);
+        // 3. Fallback Android 10-15: jarak ada di EXTRA_TEXT / EXTRA_BIG_TEXT
+        if (!body.isEmpty() && info.distance.isEmpty()) {
+            Matcher inlineBody = INLINE_DISTANCE.matcher(body);
+            if (inlineBody.matches()) {
+                info.distance = compactDistanceToken(inlineBody.group(1));
+                if (info.distanceToTurnMeters < 0) {
+                    info.distanceToTurnMeters = metersFrom(inlineBody.group(1));
+                }
+                String rest = inlineBody.group(2).trim();
+                if (info.instruction.isEmpty() && !rest.isEmpty()) {
+                    info.instruction = rest;
+                }
+            } else if (looksLikeDistance(body)) {
+                String tok = extractDistanceToken(body);
+                if (!tok.isEmpty()) {
+                    info.distance = tok;
+                    if (info.distanceToTurnMeters < 0) {
+                        info.distanceToTurnMeters = metersFrom(tok);
+                    }
+                }
+            } else if (info.instruction.isEmpty()) {
+                info.instruction = body;
+            }
         }
+
+        // 4. Fallback tambahan: jika instruksi masih kosong, pakai body atau subText
+        if (info.instruction.isEmpty()) {
+            if (!body.isEmpty()) info.instruction = body;
+            else if (!sub.isEmpty()) info.instruction = sub;
+        }
+
+        // 5. Fallback jarak dari subText (jika Maps menaruh "200 m · 5 mnt" di subText)
+        if (info.distance.isEmpty() && !sub.isEmpty() && looksLikeDistance(sub)) {
+            String tok = extractDistanceToken(sub);
+            if (!tok.isEmpty()) {
+                info.distance = tok;
+                if (info.distanceToTurnMeters < 0) info.distanceToTurnMeters = metersFrom(tok);
+            }
+        }
+
+        // 6. Format jarak dari meter jika masih kosong
         if (info.distance.isEmpty() && info.distanceToTurnMeters >= 0) {
             info.distance = prettyDistance(info.distanceToTurnMeters);
         } else if (info.distance.isEmpty() && info.totalRemainingMeters > 0) {
@@ -125,10 +199,20 @@ public final class MapsParser {
         return info;
     }
 
-    /**
-     * ProgressStyle segments are Bundles of {length, colorInt, id, semanticStyle}.
-     * Observed on-device 2026-10: 62434, 1485, 267, 1903, ... metres for a 165 km route.
-     */
+    private static String firstTextLine(Bundle e) {
+        try {
+            CharSequence[] lines = e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+            if (lines != null) {
+                for (CharSequence cs : lines) {
+                    String s = text(cs);
+                    if (!s.isEmpty()) return s;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     private static int firstSegmentLength(Bundle e) {
         try {
             ArrayList<?> segs = e.getParcelableArrayList(EXTRA_PROGRESS_SEGMENTS);
@@ -144,20 +228,27 @@ public final class MapsParser {
     }
 
     private static boolean looksLikeDistance(String s) {
-        String t = s.trim().toLowerCase();
-        return t.matches(".*\\d[\\d.,]*\\s*(m|km|mi|ft|yd)\\b.*")
-                || t.matches("^\\d[\\d.,]*\\s*(m|km|mi|ft|yd)$");
+        if (s == null || s.isEmpty()) return false;
+        return DISTANCE_TOKEN.matcher(s).find();
+    }
+
+    private static String extractDistanceToken(String s) {
+        Matcher m = DISTANCE_TOKEN.matcher(s);
+        if (!m.find()) return "";
+        return (m.group(1) + m.group(2)).replace(" ", "");
+    }
+
+    private static String compactDistanceToken(String raw) {
+        return raw == null ? "" : raw.replace(" ", "");
     }
 
     private static int metersFrom(String s) {
         try {
-            String t = s.trim().toLowerCase().replace(",", ".");
-            java.util.regex.Matcher m =
-                    java.util.regex.Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*(km|m|mi|ft|yd)")
-                            .matcher(t);
+            String t = s.trim().toLowerCase(Locale.ROOT).replace(",", ".");
+            Matcher m = DISTANCE_TOKEN.matcher(t);
             if (!m.find()) return -1;
             double v = Double.parseDouble(m.group(1));
-            switch (m.group(2)) {
+            switch (m.group(2).toLowerCase(Locale.ROOT)) {
                 case "km": return (int) Math.round(v * 1000);
                 case "mi": return (int) Math.round(v * 1609.34);
                 case "ft": return (int) Math.round(v * 0.3048);
@@ -169,10 +260,6 @@ public final class MapsParser {
         }
     }
 
-    /**
-     * Compact distance for a 1.2" watch screen, with no inner spaces so the digits stay
-     * as large as the firmware allows: "850m", "1.2km".
-     */
     public static String prettyDistance(int meters) {
         if (meters < 0) return "";
         if (meters < 1000) {
@@ -180,17 +267,15 @@ public final class MapsParser {
             return rounded + "m";
         }
         if (meters >= 10_000) {
-            // Precision is irrelevant far out and shorter text stays legible.
             return Math.round(meters / 1000.0) + "km";
         }
-        return String.format(java.util.Locale.US, "%.1fkm", meters / 1000.0);
+        return String.format(Locale.US, "%.1fkm", meters / 1000.0);
     }
 
     private static String text(CharSequence cs) {
         return cs == null ? "" : cs.toString().replace('\n', ' ').trim();
     }
 
-    /** Full key/value dump; this is how the real ProgressStyle schema was learned. */
     public static String dumpExtras(Bundle e) {
         StringBuilder sb = new StringBuilder();
         Set<String> keys = e.keySet();
@@ -235,7 +320,6 @@ public final class MapsParser {
         return String.valueOf(o);
     }
 
-    /** Road name of the current leg, used as an extra line on the watch. */
     public static String segmentName(Bundle e) {
         try {
             ArrayList<?> segs = e.getParcelableArrayList(EXTRA_PROGRESS_SEGMENTS);

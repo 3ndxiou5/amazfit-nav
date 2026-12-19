@@ -11,30 +11,16 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 
-/**
- * Re-emits Maps navigation as an ordinary notification.
- *
- * Why: Maps' own notification is ongoing + foreground-service + silent, which relay
- * apps (Zepp included) tend to swallow. We republish it as a normal, non-ongoing
- * notification from our own package so it takes the ordinary notification path.
- */
+/** Re-emits Maps navigation as an ordinary notification. */
 public final class Republisher {
 
     public static final int NOTIFICATION_ID = 1001;
     public static final String NOTIFICATION_TAG = "nav";
 
-    /**
-     * Buzzes the phone and the watch; silent otherwise so it never fights Maps' voice.
-     *
-     * The id is versioned: a channel's sound/vibration settings are immutable once it
-     * exists, so tuning them requires a new id (v1 shipped soundless, which on this OEM
-     * build also suppressed the buzz).
-     */
     static final String CHANNEL_RIDE = "nav_ride_v3";
     static final long[] BUZZ = {0, 300, 150, 300};
     static final String CHANNEL_LOUD = "nav_loud";
 
-    /** Rotating tag: every publish looks like a brand-new notification to relays. */
     private static String lastTag = null;
     private static int seq = 0;
 
@@ -68,31 +54,39 @@ public final class Republisher {
         publish(ctx, info, alert, loud, false);
     }
 
-    /**
-     * @param probe when true the notification gets its own tag and never cancels the live
-     *              navigation card, so test pings survive an active route.
-     */
     public static void publish(Context ctx, MapsParser.NavInfo info,
                                boolean alert, boolean loud, boolean probe) {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm == null) return;
         ensureChannels(ctx);
+        NavState.ensureLoaded(ctx);
 
         Maneuver.Kind kind = Maneuver.of(info.instruction);
+        int style = NavState.notificationStyle;
+        String glyph = kind.glyphFor(style);
+        String road = shortRoad(info.instruction, kind);
+        String destText = (style == NavState.STYLE_BASIC || style == NavState.STYLE_ASCII_1 || style == NavState.STYLE_ASCII_3)
+                ? "Tujuan" : "destination";
 
-        // The watch is round and only the first line renders in full, so the top line
-        // carries arrow + distance and the body stays short (street name only).
         String title;
         String body;
-        String head = info.distance.isEmpty()
-                ? kind.glyph + " " + kind.label
-                : kind.glyph + " " + info.distance;
-        String road = shortRoad(info.instruction, kind);
 
-        // Distance dominates the large top line; the street is the secondary line.
-        // (A 15-char combined line fits, but the rider wants metres to rule the view.)
-        title = head;
-        body = (kind == Maneuver.Kind.ARRIVE) ? "destination" : road;
+        if (style == NavState.STYLE_ASCII_3) {
+            // Judul pakai arah singkat + jarak, ASCII 3 baris ditaruh di body di atas nama jalan
+            title = info.distance.isEmpty()
+                    ? kind.basicGlyph
+                    : kind.basicGlyph + " " + info.distance;
+            body = glyph + "\n" + ((kind == Maneuver.Kind.ARRIVE) ? destText : road);
+        } else {
+            if (info.distance.isEmpty()) {
+                title = (style == NavState.STYLE_BASIC || style == NavState.STYLE_ASCII_1)
+                        ? glyph
+                        : (glyph + " " + kind.label);
+            } else {
+                title = glyph + " " + info.distance;
+            }
+            body = (kind == Maneuver.Kind.ARRIVE) ? destText : road;
+        }
 
         Notification.Builder b = new Notification.Builder(ctx, loud ? CHANNEL_LOUD : CHANNEL_RIDE)
                 .setSmallIcon(kind.iconRes)
@@ -100,20 +94,14 @@ public final class Republisher {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
-                // Deliberately NOT ongoing / not a foreground service, so relays forward it.
                 .setCategory(Notification.CATEGORY_NAVIGATION)
-                // Accent colour; also the tint some relays use for the watch card.
                 .setColor(0xFF00FF00)
                 .setAutoCancel(true)
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                // Vibration is also set per notification: some OEM builds only honour the
-                // channel pattern for channels that also carry a sound.
                 .setVibrate(alert ? BUZZ : null)
                 .setOnlyAlertOnce(!alert);
 
-        // A fresh tag/id each time: Zepp treats updates to an existing key as an update
-        // and can swallow them, but a new key always gets relayed.
         String tag = "nav-" + (++seq);
         if (probe) {
             nm.notify("probe-" + seq, NOTIFICATION_ID + 7, b.build());
@@ -133,11 +121,6 @@ public final class Republisher {
         NavState.lastEvent = "published #" + NavState.published + (alert ? " (alert)" : "");
     }
 
-    /**
-     * Explicit buzz. The channel's own vibration never fires on this build (measured: no
-     * vibrator activity at all, soundless or not), so the alert is driven directly. The
-     * NOTIFICATION usage keeps it subject to Do Not Disturb like any other alert.
-     */
     static void buzz(Context ctx) {
         Vibrator v = ctx.getSystemService(Vibrator.class);
         if (v == null || !v.hasVibrator()) return;
@@ -146,10 +129,6 @@ public final class Republisher {
         v.vibrate(VibrationEffect.createWaveform(BUZZ, -1), attr);
     }
 
-    /**
-     * Pulls the road out of a guidance string: "Turn right onto Jl. Sudirman" ->
-     * "Jl. Sudirman". Kept short because the round watch face clips long lines.
-     */
     static String shortRoad(String instruction, Maneuver.Kind kind) {
         if (instruction == null || instruction.isEmpty()) return "Google Maps";
         String s = instruction.trim();
@@ -162,12 +141,7 @@ public final class Republisher {
                 break;
             }
         }
-        // No "onto/on/toward" marker: keep the phrase itself rather than a generic
-        // label, so the rider still sees the actual road.
-
-        // "Jl. Sudirman" -> "Sudirman": the prefix costs screen space and adds nothing.
         s = s.replaceFirst("(?i)^(jl\\.?|jalan)\\s+", "");
-        // Long names are fine; only trim what would run off the round display.
         return truncate(s, 24);
     }
 
@@ -178,7 +152,6 @@ public final class Republisher {
         return s.substring(0, cut).trim() + "\u2026";
     }
 
-    /** Rasterised arrow for the large-icon slot; some relays forward this as an image. */
     private static Bitmap renderArrow(Context ctx, int iconRes) {
         try {
             Drawable d = ctx.getDrawable(iconRes);

@@ -1,7 +1,20 @@
 package com.fathahnoor.amazfitnav;
 
+import android.content.Context;
+import android.content.SharedPreferences;
+
 /** Shared, lock-free snapshot of what the bridge is seeing and doing. */
 public final class NavState {
+    public static final int STYLE_BASIC   = 0; // Tipe A: Huruf saja
+    public static final int STYLE_ASCII_1 = 1; // Tipe B: ASCII 1 baris
+    public static final int STYLE_ARROW   = 2; // Tipe C: Panah Unicode
+    public static final int STYLE_ASCII_3 = 3; // Tipe D: ASCII 3 baris
+    public static final int STYLE_EMOJI   = 4; // Tipe E: Panah & Emoji
+
+    private static final String PREFS = "amazfitnav_prefs";
+    private static final String KEY_STYLE = "notification_style";
+    private static volatile boolean loaded = false;
+
     public static volatile boolean listenerConnected = false;
     public static volatile String instruction = "";
     public static volatile String distance = "";
@@ -12,6 +25,38 @@ public final class NavState {
     public static volatile String lastEvent = "(idle)";
     public static volatile boolean mediaBridgeOn = false;
     public static volatile boolean loudChannel = false;
+    public static volatile int notificationStyle = STYLE_BASIC;
 
     private NavState() {}
+
+    public static void ensureLoaded(Context ctx) {
+        if (loaded || ctx == null) return;
+        SharedPreferences sp = ctx.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        notificationStyle = sp.getInt(KEY_STYLE, STYLE_BASIC);
+        loaded = true;
+    }
+
+    public static void setStyle(Context ctx, int style) {
+        notificationStyle = style;
+        loaded = true;
+        if (ctx != null) {
+            ctx.getApplicationContext()
+                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(KEY_STYLE, style)
+                    .apply();
+        }
+    }
+
+    public static String styleName() {
+        switch (notificationStyle) {
+            case STYLE_BASIC:   return "Tipe A (Basic / Huruf)";
+            case STYLE_ASCII_1: return "Tipe B (ASCII 1 Baris)";
+            case STYLE_ARROW:   return "Tipe C (Arrow Unicode)";
+            case STYLE_ASCII_3: return "Tipe D (ASCII 3 Baris)";
+            case STYLE_EMOJI:   return "Tipe E (Arrow & Emoji)";
+            default:            return "Tipe A (Basic / Huruf)";
+        }
+    }
 }

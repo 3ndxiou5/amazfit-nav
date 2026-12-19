@@ -2,6 +2,7 @@ package com.fathahnoor.amazfitnav;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -17,6 +18,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** Diagnostics + switches. No external dependencies: builds fully offline. */
 public class MainActivity extends Activity {
@@ -40,6 +42,7 @@ public class MainActivity extends Activity {
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 42);
         }
+        NavState.ensureLoaded(this);
         Republisher.ensureChannels(this);
         handleReplay(getIntent());
 
@@ -50,8 +53,8 @@ public class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root);
 
-        root.addView(heading("AmazfitNav"));
-        root.addView(caption("Mirrors Google Maps turn-by-turn to the watch via Zepp."));
+        root.addView(heading("Watch Maps"));
+        root.addView(caption("Mirrors Google Maps turn-by-turn to your smartwatch."));
 
         status = new TextView(this);
         status.setTextSize(14f);
@@ -78,18 +81,16 @@ public class MainActivity extends Activity {
             if (!NavState.mediaBridgeOn) MediaBridge.stop();
             NavState.lastEvent = "media bridge "
                     + (NavState.mediaBridgeOn ? "on" : "off");
-            NavState.rawDump = NavState.rawDump; // no-op, keeps state consistent
         }));
 
         root.addView(button("4. Toggle phone sound", v ->
                 NavState.loudChannel = !NavState.loudChannel));
 
         root.addView(button("6. Test with 3-second warning", v -> {
-            // Counts down on-screen first, so there is time to look at the watch.
             for (int s = 3; s >= 1; s--) {
                 final int left = s;
-                ui.postDelayed(() -> android.widget.Toast
-                        .makeText(this, "Notification in " + left + "...", android.widget.Toast.LENGTH_SHORT)
+                ui.postDelayed(() -> Toast
+                        .makeText(this, "Notification in " + left + "...", Toast.LENGTH_SHORT)
                         .show(), (3 - s) * 1000L);
             }
             ui.postDelayed(() -> NavListenerService.probe(this,
@@ -97,25 +98,9 @@ public class MainActivity extends Activity {
             NavState.lastEvent = "3s warning test fired";
         }));
 
-        root.addView(button("7. Test arrow glyphs (which render?)", v -> {
-            ui.postDelayed(() -> NavListenerService.probe(this,
-                    "A: \u2190 \u2192 \u2191 \u2193 B: \u2197 \u2196 \u2198 \u2199 C: \u21b0 \u21b1 \u21aa \u21a9 D: \u2b06 \u2b05 \u27a1 E: \u25c0 \u25b6 \u25b2 \u25bc",
-                    "200 m"), 3000L);
-            NavState.lastEvent = "glyph test fired";
-        }));
+        root.addView(button("7. Test notification style", v -> showTestStyleDialog()));
 
-        root.addView(button("8. Test colour (emoji swatches)", v -> {
-            ui.postDelayed(() -> Republisher.publishRaw(this,
-                    "\ud83d\udfe2 \ud83d\udfe9 \u2705 \ud83d\udfe5 \ud83d\udfe1", "swatch test"), 3000L);
-            NavState.lastEvent = "colour test fired";
-        }));
-
-        root.addView(button("9. Test emoji arrows", v -> {
-            ui.postDelayed(() -> Republisher.publishRaw(this,
-                    "\u27a1\ufe0f \u2b05\ufe0f \u2b06\ufe0f \u2197\ufe0f \u21a9\ufe0f \ud83d\udd04 \ud83c\udfc1",
-                    "emoji arrow test"), 3000L);
-            NavState.lastEvent = "emoji arrow test fired";
-        }));
+        root.addView(button("8. Setting notification style", v -> showSelectStyleDialog()));
 
         root.addView(button("5. Clear mirrored notification", v -> {
             Republisher.cancel(this);
@@ -131,26 +116,88 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void showTestStyleDialog() {
+        String[] options = {
+                "a. Tes Basic (huruf saja)",
+                "b. Tes ASCII 1 baris (===>, <===)",
+                "c. Tes Arrow Unicode (panah biasa)",
+                "d. Tes ASCII 3 baris",
+                "e. Tes Arrow & Emoji (+ warna)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Test notification style")
+                .setItems(options, (dialog, which) -> {
+                    Toast.makeText(this, "Mengirim tes dalam 3 detik...", Toast.LENGTH_SHORT).show();
+                    if (which == 0) {
+                        ui.postDelayed(() -> Republisher.publishRaw(this,
+                                "Tes Tipe A (Basic)",
+                                "A: LURUS KIRI KANAN\nB: SERONG KIRI SERONG KANAN\nC: PUTAR BUNDARAN SAMPAI"),
+                                3000L);
+                        NavState.lastEvent = "test Tipe A fired";
+                    } else if (which == 1) {
+                        ui.postDelayed(() -> Republisher.publishRaw(this,
+                                "Tes Tipe B (ASCII 1 Baris)",
+                                "A: ^^^ <=== ===>\nB: <\\\\ //>\nC: <--U ( O ) [FINISH]"),
+                                3000L);
+                        NavState.lastEvent = "test Tipe B fired";
+                    } else if (which == 2) {
+                        ui.postDelayed(() -> Republisher.publishRaw(this,
+                                "Tes Tipe C (Arrow Unicode)",
+                                "A: \u2190 \u2192 \u2191 \u2193 B: \u2197 \u2196 \u2198 \u2199 C: \u21b0 \u21b1 \u21aa \u21a9 D: \u2b06 \u2b05 \u27a1 E: \u25c0 \u25b6 \u25b2 \u25bc"),
+                                3000L);
+                        NavState.lastEvent = "test Tipe C fired";
+                    } else if (which == 3) {
+                        ui.postDelayed(() -> Republisher.publishRaw(this,
+                                "Tes Tipe D (ASCII 3 Baris)",
+                                "   \\  \n ====>\n   /  \nSudirman"),
+                                3000L);
+                        NavState.lastEvent = "test Tipe D fired";
+                    } else {
+                        ui.postDelayed(() -> Republisher.publishRaw(this,
+                                "Tes Tipe E (Arrow & Emoji)",
+                                "A: \u2190 \u2192 \u2191 \u2193 D: \u2b06 \u2b05 \u27a1\n"
+                                        + "Emoji: \u27a1\ufe0f \u2b05\ufe0f \u2b06\ufe0f \u2197\ufe0f \u21a9\ufe0f \ud83d\udd04 \ud83c\udfc1\n"
+                                        + "Warna: \ud83d\udfe2 \ud83d\udfe9 \u2705 \ud83d\udfe5 \ud83d\udfe1"),
+                                3000L);
+                        NavState.lastEvent = "test Tipe E fired";
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void showSelectStyleDialog() {
+        String[] options = {
+                "Tipe A: Basic (LURUS, KIRI, KANAN)",
+                "Tipe B: ASCII 1 baris (^^^, <===, ===>)",
+                "Tipe C: Arrow Unicode (\u2b06 \u2b05 \u27a1 \u2b07)",
+                "Tipe D: ASCII 3 baris",
+                "Tipe E: Arrow & Emoji (\u2b06\ufe0f \u2b05\ufe0f \u27a1\ufe0f \u21a9\ufe0f \ud83c\udfc1)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Setting notification style")
+                .setSingleChoiceItems(options, NavState.notificationStyle, (dialog, which) -> {
+                    NavState.setStyle(this, which);
+                    NavState.lastEvent = "style set: " + NavState.styleName();
+                    Toast.makeText(this, "Dipilih: " + NavState.styleName(), Toast.LENGTH_SHORT).show();
+                    render();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleReplay(intent);
     }
 
-    /**
-     * adb-driven replay (tools/mcp_watch.py):
-     *   am start -n com.fathahnoor.amazfitnav/.MainActivity \
-     *       --es replay "Turn right onto Jl. Sudirman" --es distance "200m"
-     * Goes through the same formatter and channel as live navigation, then closes, so
-     * the watch payload can be checked without driving a route.
-     */
     private void handleReplay(Intent i) {
         if (i == null) return;
         String instruction = i.getStringExtra("replay");
         if (instruction == null) return;
         String distance = i.getStringExtra("distance");
-        // `--ez loud true` replays through the sound-enabled channel, for comparing how
-        // the system treats a soundless channel's vibration.
         NavState.loudChannel = i.getBooleanExtra("loud", false);
         android.util.Log.i("AmazfitNav", "replay: " + instruction + " / " + distance
                 + " loud=" + NavState.loudChannel);
@@ -182,6 +229,7 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("notification access : ").append(listener).append('\n');
         sb.append("listener connected  : ").append(NavState.listenerConnected).append('\n');
+        sb.append("notification style  : ").append(NavState.styleName()).append('\n');
         sb.append("isMusicActive()     : ").append(music).append('\n');
         sb.append("media bridge        : ").append(NavState.mediaBridgeOn ? "on" : "off").append('\n');
         sb.append("phone sound         : ").append(NavState.loudChannel ? "on" : "off").append('\n');
@@ -199,7 +247,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Posts each maneuver in turn so the arrows can be verified on the watch. */
     private void demoArrows() {
         String[][] demo = {
                 {"Turn right onto Jl. Sudirman", "200 m", "right"},
@@ -214,8 +261,6 @@ public class MainActivity extends Activity {
         for (int i = 0; i < demo.length; i++) {
             final String instruction = demo[i][0];
             final String distance = demo[i][1];
-            // 12 s apart: fast enough to demo, slow enough that nothing is missed and
-            // the BLE relay has time to deliver each one.
             ui.postDelayed(() -> NavListenerService.probe(this, instruction, distance),
                     i * 12_000L);
         }
