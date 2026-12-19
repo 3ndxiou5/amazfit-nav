@@ -7,7 +7,7 @@ import java.util.Locale;
  * A: Basic (plain text)
  * B: ASCII 1-line
  * C: Arrow Unicode (original)
- * D: ASCII 3-line
+ * D: Redmi Watch 3 (Group A arrows + triangle, zero missing glyphs)
  * E: Arrow & Emoji
  */
 public final class Maneuver {
@@ -18,7 +18,7 @@ public final class Maneuver {
                 "LURUS",
                 "^^^",
                 "\u2b06",
-                "  /\\  \n /  \\ \n  ||  ",
+                "\u2191",
                 "\u2b06\ufe0f"
         ),
         SLIGHT_LEFT(
@@ -26,7 +26,7 @@ public final class Maneuver {
                 "SERONG KIRI",
                 "<\\\\",
                 "\u2196",
-                " /-- \n |\\  \n   \\ ",
+                "\u2191\u2190",
                 "\u2196\ufe0f"
         ),
         SLIGHT_RIGHT(
@@ -34,7 +34,7 @@ public final class Maneuver {
                 "SERONG KANAN",
                 "//>",
                 "\u2197",
-                " --\\ \n  /| \n /   ",
+                "\u2191\u2192",
                 "\u2197\ufe0f"
         ),
         LEFT(
@@ -42,7 +42,7 @@ public final class Maneuver {
                 "KIRI",
                 "<===",
                 "\u2b05",
-                "  /   \n<==== \n  \\   ",
+                "\u2190",
                 "\u2b05\ufe0f"
         ),
         RIGHT(
@@ -50,7 +50,7 @@ public final class Maneuver {
                 "KANAN",
                 "===>",
                 "\u27a1",
-                "   \\  \n ====>\n   /  ",
+                "\u2192",
                 "\u27a1\ufe0f"
         ),
         UTURN(
@@ -58,7 +58,7 @@ public final class Maneuver {
                 "PUTAR",
                 "<--U",
                 "\u2b07",
-                " /--\\ \n |  | \n v  | ",
+                "\u2193",
                 "\u21a9\ufe0f"
         ),
         ROUNDABOUT(
@@ -66,7 +66,7 @@ public final class Maneuver {
                 "BUNDARAN",
                 "( O )",
                 "\u2b06",
-                "  __  \n (  ) \n  --  ",
+                "(O)",
                 "\ud83d\udd04"
         ),
         ARRIVE(
@@ -74,7 +74,7 @@ public final class Maneuver {
                 "SAMPAI",
                 "[FINISH]",
                 "\u2b06",
-                " |### \n |### \n |    ",
+                "\u25b2",
                 "\ud83c\udfc1"
         );
 
@@ -83,17 +83,17 @@ public final class Maneuver {
         public final String basicGlyph;
         public final String ascii1Glyph;
         public final String glyph;
-        public final String ascii3Glyph;
+        public final String redmiGlyph;
         public final String emojiGlyph;
 
         Kind(int iconRes, String label, String basicGlyph, String ascii1Glyph,
-             String arrowGlyph, String ascii3Glyph, String emojiGlyph) {
+             String arrowGlyph, String redmiGlyph, String emojiGlyph) {
             this.iconRes = iconRes;
             this.label = label;
             this.basicGlyph = basicGlyph;
             this.ascii1Glyph = ascii1Glyph;
             this.glyph = arrowGlyph;
-            this.ascii3Glyph = ascii3Glyph;
+            this.redmiGlyph = redmiGlyph;
             this.emojiGlyph = emojiGlyph;
         }
 
@@ -102,9 +102,9 @@ public final class Maneuver {
                 case NavState.STYLE_BASIC:   return basicGlyph;
                 case NavState.STYLE_ASCII_1: return ascii1Glyph;
                 case NavState.STYLE_ARROW:   return glyph;
-                case NavState.STYLE_ASCII_3: return ascii3Glyph;
+                case NavState.STYLE_REDMI:   return redmiGlyph;
                 case NavState.STYLE_EMOJI:   return emojiGlyph;
-                default:                     return basicGlyph;
+                default:                     return redmiGlyph;
             }
         }
     }
