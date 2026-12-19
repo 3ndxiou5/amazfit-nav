@@ -7,8 +7,8 @@ import android.content.SharedPreferences;
 public final class NavState {
     public static final int STYLE_BASIC   = 0; // Tipe A: Huruf saja
     public static final int STYLE_ASCII_1 = 1; // Tipe B: ASCII 1 baris
-    public static final int STYLE_ARROW   = 2; // Tipe C: Panah Unicode
-    public static final int STYLE_ASCII_3 = 3; // Tipe D: ASCII 3 baris
+    public static final int STYLE_ARROW   = 2; // Tipe C: Panah Unicode asli
+    public static final int STYLE_REDMI   = 3; // Tipe D: Redmi Watch 3 (Grup A fix)
     public static final int STYLE_EMOJI   = 4; // Tipe E: Panah & Emoji
 
     private static final String PREFS = "amazfitnav_prefs";
@@ -25,7 +25,7 @@ public final class NavState {
     public static volatile String lastEvent = "(idle)";
     public static volatile boolean mediaBridgeOn = false;
     public static volatile boolean loudChannel = false;
-    public static volatile int notificationStyle = STYLE_BASIC;
+    public static volatile int notificationStyle = STYLE_REDMI;
 
     private NavState() {}
 
@@ -33,7 +33,7 @@ public final class NavState {
         if (loaded || ctx == null) return;
         SharedPreferences sp = ctx.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        notificationStyle = sp.getInt(KEY_STYLE, STYLE_BASIC);
+        notificationStyle = sp.getInt(KEY_STYLE, STYLE_REDMI);
         loaded = true;
     }
 
@@ -54,9 +54,9 @@ public final class NavState {
             case STYLE_BASIC:   return "Tipe A (Basic / Huruf)";
             case STYLE_ASCII_1: return "Tipe B (ASCII 1 Baris)";
             case STYLE_ARROW:   return "Tipe C (Arrow Unicode)";
-            case STYLE_ASCII_3: return "Tipe D (ASCII 3 Baris)";
+            case STYLE_REDMI:   return "Tipe D (Redmi Watch 3)";
             case STYLE_EMOJI:   return "Tipe E (Arrow & Emoji)";
-            default:            return "Tipe A (Basic / Huruf)";
+            default:            return "Tipe D (Redmi Watch 3)";
         }
     }
 }
