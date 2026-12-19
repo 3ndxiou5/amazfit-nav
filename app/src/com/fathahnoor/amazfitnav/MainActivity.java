@@ -121,7 +121,7 @@ public class MainActivity extends Activity {
                 "a. Tes Basic (huruf saja)",
                 "b. Tes ASCII 1 baris (===>, <===)",
                 "c. Tes Arrow Unicode (panah biasa)",
-                "d. Tes ASCII 3 baris",
+                "d. Tes Redmi Watch 3 (\u2191 \u2190 \u2192 \u2193 \u25b2)",
                 "e. Tes Arrow & Emoji (+ warna)"
         };
         new AlertDialog.Builder(this)
@@ -148,10 +148,10 @@ public class MainActivity extends Activity {
                         NavState.lastEvent = "test Tipe C fired";
                     } else if (which == 3) {
                         ui.postDelayed(() -> Republisher.publishRaw(this,
-                                "Tes Tipe D (ASCII 3 Baris)",
-                                "   \\  \n ====>\n   /  \nSudirman"),
+                                "Tes Redmi Watch 3",
+                                "A: \u2191 \u2190 \u2192 \u2193\nB: \u2191\u2190 \u2191\u2192\nC: (O) \u25b2"),
                                 3000L);
-                        NavState.lastEvent = "test Tipe D fired";
+                        NavState.lastEvent = "test Redmi Watch 3 fired";
                     } else {
                         ui.postDelayed(() -> Republisher.publishRaw(this,
                                 "Tes Tipe E (Arrow & Emoji)",
@@ -171,7 +171,7 @@ public class MainActivity extends Activity {
                 "Tipe A: Basic (LURUS, KIRI, KANAN)",
                 "Tipe B: ASCII 1 baris (^^^, <===, ===>)",
                 "Tipe C: Arrow Unicode (\u2b06 \u2b05 \u27a1 \u2b07)",
-                "Tipe D: ASCII 3 baris",
+                "Tipe D: Redmi Watch 3 (\u2191 \u2190 \u2192 \u2193 \u25b2)",
                 "Tipe E: Arrow & Emoji (\u2b06\ufe0f \u2b05\ufe0f \u27a1\ufe0f \u21a9\ufe0f \ud83c\udfc1)"
         };
         new AlertDialog.Builder(this)
