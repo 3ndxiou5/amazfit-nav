@@ -65,28 +65,18 @@ public final class Republisher {
         int style = NavState.notificationStyle;
         String glyph = kind.glyphFor(style);
         String road = shortRoad(info.instruction, kind);
-        String destText = (style == NavState.STYLE_BASIC || style == NavState.STYLE_ASCII_1 || style == NavState.STYLE_ASCII_3)
+        String destText = (style == NavState.STYLE_BASIC || style == NavState.STYLE_ASCII_1 || style == NavState.STYLE_REDMI)
                 ? "Tujuan" : "destination";
 
         String title;
-        String body;
-
-        if (style == NavState.STYLE_ASCII_3) {
-            // Judul pakai arah singkat + jarak, ASCII 3 baris ditaruh di body di atas nama jalan
-            title = info.distance.isEmpty()
-                    ? kind.basicGlyph
-                    : kind.basicGlyph + " " + info.distance;
-            body = glyph + "\n" + ((kind == Maneuver.Kind.ARRIVE) ? destText : road);
+        if (info.distance.isEmpty()) {
+            title = (style == NavState.STYLE_BASIC || style == NavState.STYLE_ASCII_1)
+                    ? glyph
+                    : (glyph + " " + kind.label);
         } else {
-            if (info.distance.isEmpty()) {
-                title = (style == NavState.STYLE_BASIC || style == NavState.STYLE_ASCII_1)
-                        ? glyph
-                        : (glyph + " " + kind.label);
-            } else {
-                title = glyph + " " + info.distance;
-            }
-            body = (kind == Maneuver.Kind.ARRIVE) ? destText : road;
+            title = glyph + " " + info.distance;
         }
+        String body = (kind == Maneuver.Kind.ARRIVE) ? destText : road;
 
         Notification.Builder b = new Notification.Builder(ctx, loud ? CHANNEL_LOUD : CHANNEL_RIDE)
                 .setSmallIcon(kind.iconRes)
