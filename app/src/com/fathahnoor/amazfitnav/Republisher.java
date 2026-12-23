@@ -62,11 +62,11 @@ public final class Republisher {
         NavState.ensureLoaded(ctx);
 
         Maneuver.Kind kind = Maneuver.of(info.instruction);
+        boolean isId = Maneuver.isIndonesian(info.instruction);
         int style = NavState.notificationStyle;
-        String glyph = kind.glyphFor(style);
+        String glyph = kind.glyphFor(style, isId);
         String road = shortRoad(info.instruction, kind);
-        String destText = (style == NavState.STYLE_BASIC || style == NavState.STYLE_ASCII_1 || style == NavState.STYLE_REDMI)
-                ? "Tujuan" : "destination";
+        String destText = isId ? "Tujuan" : "Destination";
 
         String title;
         if (info.distance.isEmpty()) {

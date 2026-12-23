@@ -5,7 +5,7 @@ import android.content.SharedPreferences;
 
 /** Shared, lock-free snapshot of what the bridge is seeing and doing. */
 public final class NavState {
-    public static final int STYLE_BASIC   = 0; // Tipe A: Huruf saja
+    public static final int STYLE_BASIC   = 0; // Tipe A: Huruf saja (auto ID/EN)
     public static final int STYLE_ASCII_1 = 1; // Tipe B: ASCII 1 baris
     public static final int STYLE_ARROW   = 2; // Tipe C: Panah Unicode asli
     public static final int STYLE_REDMI   = 3; // Tipe D: Redmi Watch 3 (Grup A fix)

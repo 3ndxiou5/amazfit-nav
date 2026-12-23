@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
                     if (which == 0) {
                         ui.postDelayed(() -> Republisher.publishRaw(this,
                                 "Tes Tipe A (Basic)",
-                                "A: LURUS KIRI KANAN\nB: SERONG KIRI SERONG KANAN\nC: PUTAR BUNDARAN SAMPAI"),
+                                "ID: LURUS KIRI KANAN PUTAR SAMPAI\nEN: STRAIGHT LEFT RIGHT U-TURN ARRIVED"),
                                 3000L);
                         NavState.lastEvent = "test Tipe A fired";
                     } else if (which == 1) {
@@ -168,7 +168,7 @@ public class MainActivity extends Activity {
 
     private void showSelectStyleDialog() {
         String[] options = {
-                "Tipe A: Basic (LURUS, KIRI, KANAN)",
+                "Tipe A: Basic (LURUS / STRAIGHT)",
                 "Tipe B: ASCII 1 baris (^^^, <===, ===>)",
                 "Tipe C: Arrow Unicode (\u2b06 \u2b05 \u27a1 \u2b07)",
                 "Tipe D: Redmi Watch 3 (\u2191 \u2190 \u2192 \u2193 \u25b2)",

@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /**
  * Classifies a Google Maps guidance string into a maneuver, supporting 5 watch styles:
- * A: Basic (plain text)
+ * A: Basic (plain text, auto ID/EN)
  * B: ASCII 1-line
  * C: Arrow Unicode (original)
  * D: Redmi Watch 3 (Group A arrows + triangle, zero missing glyphs)
@@ -15,7 +15,7 @@ public final class Maneuver {
     public enum Kind {
         STRAIGHT(
                 R.drawable.ic_nav_straight, "Continue",
-                "LURUS",
+                "LURUS", "STRAIGHT",
                 "^^^",
                 "\u2b06",
                 "\u2191",
@@ -23,7 +23,7 @@ public final class Maneuver {
         ),
         SLIGHT_LEFT(
                 R.drawable.ic_nav_slight_left, "Keep left",
-                "SERONG KIRI",
+                "SERONG KIRI", "SLIGHT LEFT",
                 "<\\\\",
                 "\u2196",
                 "\u2191\u2190",
@@ -31,7 +31,7 @@ public final class Maneuver {
         ),
         SLIGHT_RIGHT(
                 R.drawable.ic_nav_slight_right, "Keep right",
-                "SERONG KANAN",
+                "SERONG KANAN", "SLIGHT RIGHT",
                 "//>",
                 "\u2197",
                 "\u2191\u2192",
@@ -39,7 +39,7 @@ public final class Maneuver {
         ),
         LEFT(
                 R.drawable.ic_nav_left, "Turn left",
-                "KIRI",
+                "KIRI", "LEFT",
                 "<===",
                 "\u2b05",
                 "\u2190",
@@ -47,7 +47,7 @@ public final class Maneuver {
         ),
         RIGHT(
                 R.drawable.ic_nav_right, "Turn right",
-                "KANAN",
+                "KANAN", "RIGHT",
                 "===>",
                 "\u27a1",
                 "\u2192",
@@ -55,7 +55,7 @@ public final class Maneuver {
         ),
         UTURN(
                 R.drawable.ic_nav_uturn, "U-turn",
-                "PUTAR",
+                "PUTAR", "U-TURN",
                 "<--U",
                 "\u2b07",
                 "\u2193",
@@ -63,7 +63,7 @@ public final class Maneuver {
         ),
         ROUNDABOUT(
                 R.drawable.ic_nav_roundabout, "Roundabout",
-                "BUNDARAN",
+                "BUNDARAN", "ROUNDABOUT",
                 "( O )",
                 "\u2b06",
                 "(O)",
@@ -71,7 +71,7 @@ public final class Maneuver {
         ),
         ARRIVE(
                 R.drawable.ic_nav_arrive, "Arriving",
-                "SAMPAI",
+                "SAMPAI", "ARRIVED",
                 "[FINISH]",
                 "\u2b06",
                 "\u25b2",
@@ -80,17 +80,19 @@ public final class Maneuver {
 
         public final int iconRes;
         public final String label;
-        public final String basicGlyph;
+        public final String basicIdGlyph;
+        public final String basicEnGlyph;
         public final String ascii1Glyph;
         public final String glyph;
         public final String redmiGlyph;
         public final String emojiGlyph;
 
-        Kind(int iconRes, String label, String basicGlyph, String ascii1Glyph,
-             String arrowGlyph, String redmiGlyph, String emojiGlyph) {
+        Kind(int iconRes, String label, String basicIdGlyph, String basicEnGlyph,
+             String ascii1Glyph, String arrowGlyph, String redmiGlyph, String emojiGlyph) {
             this.iconRes = iconRes;
             this.label = label;
-            this.basicGlyph = basicGlyph;
+            this.basicIdGlyph = basicIdGlyph;
+            this.basicEnGlyph = basicEnGlyph;
             this.ascii1Glyph = ascii1Glyph;
             this.glyph = arrowGlyph;
             this.redmiGlyph = redmiGlyph;
@@ -98,8 +100,12 @@ public final class Maneuver {
         }
 
         public String glyphFor(int style) {
+            return glyphFor(style, isIndonesian(null));
+        }
+
+        public String glyphFor(int style, boolean indonesian) {
             switch (style) {
-                case NavState.STYLE_BASIC:   return basicGlyph;
+                case NavState.STYLE_BASIC:   return indonesian ? basicIdGlyph : basicEnGlyph;
                 case NavState.STYLE_ASCII_1: return ascii1Glyph;
                 case NavState.STYLE_ARROW:   return glyph;
                 case NavState.STYLE_REDMI:   return redmiGlyph;
@@ -110,6 +116,22 @@ public final class Maneuver {
     }
 
     private Maneuver() {}
+
+    public static boolean isIndonesian(String instruction) {
+        if (instruction != null && !instruction.isEmpty()) {
+            String s = instruction.toLowerCase(Locale.ROOT);
+            if (contains(s, "belok", "kiri", "kanan", "lurus", "putar", "bundaran",
+                    "tiba", "sampai", "tujuan", "menuju", "tetap di", "ambil jalan", "sedikit")) {
+                return true;
+            }
+            if (contains(s, "turn", "left", "right", "straight", "continue", "u-turn",
+                    "roundabout", "arriv", "destination", "toward", "onto", "keep ", "slight", "head ")) {
+                return false;
+            }
+        }
+        String lang = Locale.getDefault().getLanguage();
+        return "id".equals(lang) || "in".equals(lang);
+    }
 
     public static Kind of(String instruction) {
         if (instruction == null || instruction.isEmpty()) return Kind.STRAIGHT;
