@@ -6,7 +6,9 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.media.AudioManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -15,7 +17,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -23,13 +29,18 @@ import android.widget.Toast;
 /** Diagnostics + switches. No external dependencies: builds fully offline. */
 public class MainActivity extends Activity {
 
+    private static final String SPLASH_TEXT = "original code : fathahnoor, mod : sekenmen";
+    private static final String PROMO_URL = "https://s.shopee.co.id/1BOtoX5t5P";
+    private static boolean splashShown = false;
+
     private TextView status;
     private TextView dump;
+    private View mainMenuView;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            render();
+            if (status != null) render();
             ui.postDelayed(this, 700);
         }
     };
@@ -44,8 +55,78 @@ public class MainActivity extends Activity {
         }
         NavState.ensureLoaded(this);
         Republisher.ensureChannels(this);
-        handleReplay(getIntent());
 
+        if (handleReplay(getIntent())) {
+            return;
+        }
+
+        mainMenuView = buildMainMenu();
+
+        if (!splashShown) {
+            splashShown = true;
+            showSplashScreen();
+        } else {
+            setContentView(mainMenuView);
+        }
+    }
+
+    private void showSplashScreen() {
+        float density = getResources().getDisplayMetrics().density;
+        LinearLayout splash = new LinearLayout(this);
+        splash.setOrientation(LinearLayout.VERTICAL);
+        splash.setGravity(Gravity.CENTER);
+        splash.setBackgroundColor(Color.WHITE);
+        int pad = Math.round(24 * density);
+        splash.setPadding(pad, pad, pad, pad);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_app);
+        int iconSize = Math.round(120 * density);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+        iconLp.bottomMargin = Math.round(20 * density);
+        icon.setLayoutParams(iconLp);
+        splash.addView(icon);
+
+        TextView credit = new TextView(this);
+        credit.setTextSize(14f);
+        credit.setTextColor(Color.DKGRAY);
+        credit.setTypeface(Typeface.MONOSPACE);
+        credit.setGravity(Gravity.CENTER);
+        splash.addView(credit);
+
+        setContentView(splash);
+
+        final int[] idx = {0};
+        final Runnable typer = new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (idx[0] <= SPLASH_TEXT.length()) {
+                    String cursor = (idx[0] < SPLASH_TEXT.length()) ? "_" : "";
+                    credit.setText(SPLASH_TEXT.substring(0, idx[0]) + cursor);
+                    idx[0]++;
+                    ui.postDelayed(this, 55L);
+                } else {
+                    ui.postDelayed(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        setContentView(mainMenuView);
+                        render();
+                        openPromoLink();
+                    }, 700L);
+                }
+            }
+        };
+        ui.postDelayed(typer, 250L);
+    }
+
+    private void openPromoLink() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(PROMO_URL));
+            startActivity(intent);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private View buildMainMenu() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -113,7 +194,7 @@ public class MainActivity extends Activity {
         dump.setPadding(0, pad, 0, 0);
         root.addView(dump);
 
-        setContentView(scroll);
+        return scroll;
     }
 
     private void showTestStyleDialog() {
@@ -174,14 +255,52 @@ public class MainActivity extends Activity {
                 "Tipe D: Redmi Watch 3 (\u2191 \u2190 \u2192 \u2193 \u25b2)",
                 "Tipe E: Arrow & Emoji (\u2b06\ufe0f \u2b05\ufe0f \u27a1\ufe0f \u21a9\ufe0f \ud83c\udfc1)"
         };
+
+        float density = getResources().getDisplayMetrics().density;
+        int pad = Math.round(16 * density);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad / 2, pad, 0);
+
+        RadioGroup group = new RadioGroup(this);
+        for (int i = 0; i < options.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(1000 + i);
+            rb.setText(options[i]);
+            rb.setPadding(Math.round(6 * density), Math.round(8 * density), 0, Math.round(8 * density));
+            group.addView(rb);
+        }
+        group.check(1000 + NavState.notificationStyle);
+        container.addView(group);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFFCCCCCC);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(1 * density)));
+        divLp.topMargin = Math.round(10 * density);
+        divLp.bottomMargin = Math.round(10 * density);
+        divider.setLayoutParams(divLp);
+        container.addView(divider);
+
+        CheckBox cbDoubleRight = new CheckBox(this);
+        cbDoubleRight.setText("Getar 2x untuk Kanan / Putar Balik / Bundaran (satuan meter)");
+        cbDoubleRight.setChecked(NavState.doubleAlertRight);
+        container.addView(cbDoubleRight);
+
         new AlertDialog.Builder(this)
                 .setTitle("Setting notification style")
-                .setSingleChoiceItems(options, NavState.notificationStyle, (dialog, which) -> {
-                    NavState.setStyle(this, which);
-                    NavState.lastEvent = "style set: " + NavState.styleName();
-                    Toast.makeText(this, "Dipilih: " + NavState.styleName(), Toast.LENGTH_SHORT).show();
+                .setView(container)
+                .setPositiveButton("Simpan", (dialog, which) -> {
+                    int checkedId = group.getCheckedRadioButtonId();
+                    int chosenStyle = (checkedId >= 1000 && checkedId < 1000 + options.length)
+                            ? (checkedId - 1000) : NavState.notificationStyle;
+                    NavState.setStyle(this, chosenStyle);
+                    NavState.setDoubleAlertRight(this, cbDoubleRight.isChecked());
+                    NavState.lastEvent = "style=" + NavState.styleName()
+                            + ", 2xRight=" + (NavState.doubleAlertRight ? "ON" : "OFF");
+                    Toast.makeText(this, "Tersimpan: " + NavState.styleName(), Toast.LENGTH_SHORT).show();
                     render();
-                    dialog.dismiss();
                 })
                 .setNegativeButton("Batal", null)
                 .show();
@@ -193,10 +312,10 @@ public class MainActivity extends Activity {
         handleReplay(intent);
     }
 
-    private void handleReplay(Intent i) {
-        if (i == null) return;
+    private boolean handleReplay(Intent i) {
+        if (i == null) return false;
         String instruction = i.getStringExtra("replay");
-        if (instruction == null) return;
+        if (instruction == null) return false;
         String distance = i.getStringExtra("distance");
         NavState.loudChannel = i.getBooleanExtra("loud", false);
         android.util.Log.i("AmazfitNav", "replay: " + instruction + " / " + distance
@@ -207,6 +326,7 @@ public class MainActivity extends Activity {
             i.removeExtra("replay");
             finish();
         }
+        return true;
     }
 
     @Override
@@ -230,6 +350,7 @@ public class MainActivity extends Activity {
         sb.append("notification access : ").append(listener).append('\n');
         sb.append("listener connected  : ").append(NavState.listenerConnected).append('\n');
         sb.append("notification style  : ").append(NavState.styleName()).append('\n');
+        sb.append("getar 2x kanan      : ").append(NavState.doubleAlertRight ? "ON" : "OFF").append('\n');
         sb.append("isMusicActive()     : ").append(music).append('\n');
         sb.append("media bridge        : ").append(NavState.mediaBridgeOn ? "on" : "off").append('\n');
         sb.append("phone sound         : ").append(NavState.loudChannel ? "on" : "off").append('\n');

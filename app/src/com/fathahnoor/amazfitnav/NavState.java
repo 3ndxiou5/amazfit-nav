@@ -13,6 +13,7 @@ public final class NavState {
 
     private static final String PREFS = "amazfitnav_prefs";
     private static final String KEY_STYLE = "notification_style";
+    private static final String KEY_DOUBLE_RIGHT = "double_alert_right";
     private static volatile boolean loaded = false;
 
     public static volatile boolean listenerConnected = false;
@@ -26,6 +27,7 @@ public final class NavState {
     public static volatile boolean mediaBridgeOn = false;
     public static volatile boolean loudChannel = false;
     public static volatile int notificationStyle = STYLE_REDMI;
+    public static volatile boolean doubleAlertRight = true;
 
     private NavState() {}
 
@@ -34,6 +36,7 @@ public final class NavState {
         SharedPreferences sp = ctx.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         notificationStyle = sp.getInt(KEY_STYLE, STYLE_REDMI);
+        doubleAlertRight = sp.getBoolean(KEY_DOUBLE_RIGHT, true);
         loaded = true;
     }
 
@@ -45,6 +48,18 @@ public final class NavState {
                     .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit()
                     .putInt(KEY_STYLE, style)
+                    .apply();
+        }
+    }
+
+    public static void setDoubleAlertRight(Context ctx, boolean enabled) {
+        doubleAlertRight = enabled;
+        loaded = true;
+        if (ctx != null) {
+            ctx.getApplicationContext()
+                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_DOUBLE_RIGHT, enabled)
                     .apply();
         }
     }

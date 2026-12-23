@@ -4,14 +4,16 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
-import android.media.AudioAttributes;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
+import android.media.AudioAttributes;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 
-/** Re-emits Maps navigation as an ordinary notification. */
+/** Re-emits Maps navigation as an ordinary notification with smart throttling & 2x right-turn alert. */
 public final class Republisher {
 
     public static final int NOTIFICATION_ID = 1001;
@@ -21,8 +23,20 @@ public final class Republisher {
     static final long[] BUZZ = {0, 300, 150, 300};
     static final String CHANNEL_LOUD = "nav_loud";
 
+    private static final long MIN_UNKNOWN_COOLDOWN_MS = 60_000L; // 1 menit untuk jarak tidak terbaca / sangat dekat
+    private static final long DOUBLE_ALERT_DELAY_MS = 1_800L;    // jeda 1,8 detik agar jam bergetar 2x terpisah
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static Runnable pendingSecondAlert = null;
+
     private static String lastTag = null;
     private static int seq = 0;
+
+    // State filter anti-spam
+    private static Maneuver.Kind lastKind = null;
+    private static String lastRoad = "";
+    private static int lastNotifiedMeters = -1;
+    private static long lastNotifiedTimeMs = 0L;
 
     private Republisher() {}
 
@@ -67,6 +81,21 @@ public final class Republisher {
         String glyph = kind.glyphFor(style, isId);
         String road = shortRoad(info.instruction, kind);
         String destText = isId ? "Tujuan" : "Destination";
+        int currentMeters = resolveMeters(info);
+        long now = System.currentTimeMillis();
+
+        // Terapkan filter anti-spam untuk navigasi nyata (bukan tombol tes/probe)
+        if (!probe) {
+            if (!shouldNotifyWatch(kind, road, currentMeters, now)) {
+                NavState.lastEvent = "skip (" + kind.name() + " " + info.distance + ")";
+                return;
+            }
+            lastKind = kind;
+            lastRoad = road;
+            lastNotifiedMeters = currentMeters;
+            lastNotifiedTimeMs = now;
+            alert = true; // pastikan bergetar saat lolos filter
+        }
 
         String title;
         if (info.distance.isEmpty()) {
@@ -78,6 +107,29 @@ public final class Republisher {
         }
         String body = (kind == Maneuver.Kind.ARRIVE) ? destText : road;
 
+        boolean sendTwice = NavState.doubleAlertRight
+                && isDoubleAlertManeuver(kind)
+                && isMeterUnit(info, currentMeters);
+
+        cancelPendingSecondAlert();
+        postNotification(ctx, nm, kind, title, body, alert, loud, probe);
+
+        if (sendTwice) {
+            final Context appCtx = ctx.getApplicationContext();
+            final boolean finalAlert = alert;
+            pendingSecondAlert = () -> {
+                NotificationManager nm2 = appCtx.getSystemService(NotificationManager.class);
+                if (nm2 != null) {
+                    postNotification(appCtx, nm2, kind, title, body, finalAlert, loud, probe);
+                }
+            };
+            MAIN.postDelayed(pendingSecondAlert, DOUBLE_ALERT_DELAY_MS);
+        }
+    }
+
+    private static void postNotification(Context ctx, NotificationManager nm,
+                                         Maneuver.Kind kind, String title, String body,
+                                         boolean alert, boolean loud, boolean probe) {
         Notification.Builder b = new Notification.Builder(ctx, loud ? CHANNEL_LOUD : CHANNEL_RIDE)
                 .setSmallIcon(kind.iconRes)
                 .setLargeIcon(renderArrow(ctx, kind.iconRes))
@@ -109,6 +161,93 @@ public final class Republisher {
         if (alert) buzz(ctx);
         NavState.published++;
         NavState.lastEvent = "published #" + NavState.published + (alert ? " (alert)" : "");
+    }
+
+    /**
+     * Aturan anti-spam:
+     * 1. Arah/jalan berubah -> langsung kirim.
+     * 2. Arah lurus satuan km (>= 1000m) -> diam sampai ada belokan/putar/bundaran.
+     * 3. Jarak tidak berkurang (atau menjauh) -> diam.
+     * 4. Satuan km (> 1000m) -> kirim hanya tiap berkurang 1 km (5->4->3->2->1 km).
+     * 5. Satuan meter (<= 1000m) -> kirim hanya jika jarak <= setengah dari notif sebelumnya.
+     *    Jika sudah sangat dekat (<= 25m) atau tanpa data meter -> jeda minimal 1 menit.
+     */
+    private static boolean shouldNotifyWatch(Maneuver.Kind kind, String road,
+                                             int currentMeters, long now) {
+        if (lastKind == null) return true;
+
+        boolean sameDirection = (kind == lastKind) && road.equalsIgnoreCase(lastRoad);
+        if (!sameDirection) return true;
+
+        // Lurus dalam satuan km: tidak perlu update sampai muncul belokan/bundaran/putar balik
+        if (kind == Maneuver.Kind.STRAIGHT && currentMeters >= 1000) {
+            return false;
+        }
+
+        // Data jarak tidak tersedia: tahan minimal 1 menit
+        if (currentMeters < 0 || lastNotifiedMeters <= 0) {
+            return (now - lastNotifiedTimeMs) >= MIN_UNKNOWN_COOLDOWN_MS;
+        }
+
+        // Jarak sama atau lebih jauh dari notif sebelumnya: jangan ganggu
+        if (currentMeters >= lastNotifiedMeters) {
+            return false;
+        }
+
+        // Sudah sangat dekat di tikungan (<= 25m): cegah spam tiap beberapa meter
+        if (lastNotifiedMeters <= 25) {
+            return (now - lastNotifiedTimeMs) >= MIN_UNKNOWN_COOLDOWN_MS;
+        }
+
+        // Satuan km (> 1000m): update tiap turun 1 km (mis. 5000 -> <=4000, 2000 -> <=1000)
+        if (lastNotifiedMeters > 1000) {
+            int nextKmThreshold = ((lastNotifiedMeters - 1) / 1000) * 1000;
+            return currentMeters <= nextKmThreshold;
+        }
+
+        // Satuan meter (<= 1000m, termasuk saat sudah di 1 km): update jika <= setengahnya
+        int halfThreshold = lastNotifiedMeters / 2;
+        return currentMeters <= halfThreshold;
+    }
+
+    private static boolean isDoubleAlertManeuver(Maneuver.Kind kind) {
+        return kind == Maneuver.Kind.RIGHT
+                || kind == Maneuver.Kind.SLIGHT_RIGHT
+                || kind == Maneuver.Kind.UTURN
+                || kind == Maneuver.Kind.ROUNDABOUT;
+    }
+
+    private static boolean isMeterUnit(MapsParser.NavInfo info, int meters) {
+        if (meters >= 0) {
+            return meters < 1000;
+        }
+        String d = info.distance == null ? "" : info.distance.toLowerCase(java.util.Locale.ROOT);
+        return d.contains("m") && !d.contains("km") && !d.contains("mi");
+    }
+
+    private static int resolveMeters(MapsParser.NavInfo info) {
+        if (info.distanceToTurnMeters >= 0) return info.distanceToTurnMeters;
+        if (info.distance == null || info.distance.isEmpty()) return -1;
+        try {
+            String t = info.distance.trim().toLowerCase(java.util.Locale.ROOT).replace(",", ".");
+            String num = t.replaceAll("[^0-9.]", "");
+            if (num.isEmpty()) return -1;
+            double v = Double.parseDouble(num);
+            if (t.contains("km")) return (int) Math.round(v * 1000);
+            if (t.contains("mi")) return (int) Math.round(v * 1609.34);
+            if (t.contains("ft")) return (int) Math.round(v * 0.3048);
+            if (t.contains("yd")) return (int) Math.round(v * 0.9144);
+            if (t.contains("m"))  return (int) Math.round(v);
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    private static void cancelPendingSecondAlert() {
+        if (pendingSecondAlert != null) {
+            MAIN.removeCallbacks(pendingSecondAlert);
+            pendingSecondAlert = null;
+        }
     }
 
     static void buzz(Context ctx) {
@@ -175,6 +314,12 @@ public final class Republisher {
     }
 
     public static void cancel(Context ctx) {
+        cancelPendingSecondAlert();
+        lastKind = null;
+        lastRoad = "";
+        lastNotifiedMeters = -1;
+        lastNotifiedTimeMs = 0L;
+
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm == null) return;
         nm.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
