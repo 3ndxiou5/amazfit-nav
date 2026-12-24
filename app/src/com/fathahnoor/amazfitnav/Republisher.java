@@ -24,12 +24,12 @@ public final class Republisher {
     static final String CHANNEL_LOUD = "nav_loud";
 
     private static final long MIN_UNKNOWN_COOLDOWN_MS = 60_000L; // 1 menit untuk jarak tidak terbaca / sangat dekat
-    private static final long DOUBLE_ALERT_DELAY_MS = 1_800L;    // jeda 1,8 detik agar jam bergetar 2x terpisah
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Runnable pendingSecondAlert = null;
 
     private static String lastTag = null;
+    private static String lastSecondTag = null;
     private static int seq = 0;
 
     // State filter anti-spam
@@ -94,7 +94,7 @@ public final class Republisher {
             lastRoad = road;
             lastNotifiedMeters = currentMeters;
             lastNotifiedTimeMs = now;
-            alert = true; // pastikan bergetar saat lolos filter
+            alert = true;
         }
 
         String title;
@@ -112,24 +112,28 @@ public final class Republisher {
                 && isMeterUnit(info, currentMeters);
 
         cancelPendingSecondAlert();
-        postNotification(ctx, nm, kind, title, body, alert, loud, probe);
+        postNotification(ctx, nm, kind, title, body, alert, loud, probe, false);
 
         if (sendTwice) {
             final Context appCtx = ctx.getApplicationContext();
             final boolean finalAlert = alert;
+            final String title2 = title + " !!";
+            final String body2 = body + " (2/2)";
+            final long delayMs = Math.max(500L, NavState.doubleAlertDelayMs);
             pendingSecondAlert = () -> {
                 NotificationManager nm2 = appCtx.getSystemService(NotificationManager.class);
                 if (nm2 != null) {
-                    postNotification(appCtx, nm2, kind, title, body, finalAlert, loud, probe);
+                    postNotification(appCtx, nm2, kind, title2, body2, finalAlert, loud, probe, true);
                 }
             };
-            MAIN.postDelayed(pendingSecondAlert, DOUBLE_ALERT_DELAY_MS);
+            MAIN.postDelayed(pendingSecondAlert, delayMs);
         }
     }
 
     private static void postNotification(Context ctx, NotificationManager nm,
                                          Maneuver.Kind kind, String title, String body,
-                                         boolean alert, boolean loud, boolean probe) {
+                                         boolean alert, boolean loud, boolean probe,
+                                         boolean isSecond) {
         Notification.Builder b = new Notification.Builder(ctx, loud ? CHANNEL_LOUD : CHANNEL_RIDE)
                 .setSmallIcon(kind.iconRes)
                 .setLargeIcon(renderArrow(ctx, kind.iconRes))
@@ -144,23 +148,38 @@ public final class Republisher {
                 .setVibrate(alert ? BUZZ : null)
                 .setOnlyAlertOnce(!alert);
 
-        String tag = "nav-" + (++seq);
+        String tag = (isSecond ? "nav2-" : "nav-") + (++seq);
         if (probe) {
-            nm.notify("probe-" + seq, NOTIFICATION_ID + 7, b.build());
+            int probeId = isSecond ? (NOTIFICATION_ID + 8) : (NOTIFICATION_ID + 7);
+            nm.notify("probe-" + seq, probeId, b.build());
             if (alert) buzz(ctx);
             NavState.published++;
-            NavState.lastEvent = "probe #" + NavState.published;
+            NavState.lastEvent = "probe #" + NavState.published + (isSecond ? " (2x)" : "");
             return;
         }
-        nm.notify(tag, NOTIFICATION_ID, b.build());
-        if (lastTag != null && !lastTag.equals(tag)) {
-            nm.cancel(lastTag, NOTIFICATION_ID);
+
+        int notifId = isSecond ? (NOTIFICATION_ID + 1) : NOTIFICATION_ID;
+        nm.notify(tag, notifId, b.build());
+
+        if (!isSecond) {
+            if (lastTag != null && !lastTag.equals(tag)) {
+                nm.cancel(lastTag, NOTIFICATION_ID);
+            }
+            if (lastSecondTag != null) {
+                nm.cancel(lastSecondTag, NOTIFICATION_ID + 1);
+                lastSecondTag = null;
+            }
+            lastTag = tag;
+        } else {
+            if (lastSecondTag != null && !lastSecondTag.equals(tag)) {
+                nm.cancel(lastSecondTag, NOTIFICATION_ID + 1);
+            }
+            lastSecondTag = tag;
         }
-        lastTag = tag;
 
         if (alert) buzz(ctx);
         NavState.published++;
-        NavState.lastEvent = "published #" + NavState.published + (alert ? " (alert)" : "");
+        NavState.lastEvent = "published #" + NavState.published + (isSecond ? " (2x)" : " (alert)");
     }
 
     /**
@@ -179,33 +198,27 @@ public final class Republisher {
         boolean sameDirection = (kind == lastKind) && road.equalsIgnoreCase(lastRoad);
         if (!sameDirection) return true;
 
-        // Lurus dalam satuan km: tidak perlu update sampai muncul belokan/bundaran/putar balik
         if (kind == Maneuver.Kind.STRAIGHT && currentMeters >= 1000) {
             return false;
         }
 
-        // Data jarak tidak tersedia: tahan minimal 1 menit
         if (currentMeters < 0 || lastNotifiedMeters <= 0) {
             return (now - lastNotifiedTimeMs) >= MIN_UNKNOWN_COOLDOWN_MS;
         }
 
-        // Jarak sama atau lebih jauh dari notif sebelumnya: jangan ganggu
         if (currentMeters >= lastNotifiedMeters) {
             return false;
         }
 
-        // Sudah sangat dekat di tikungan (<= 25m): cegah spam tiap beberapa meter
         if (lastNotifiedMeters <= 25) {
             return (now - lastNotifiedTimeMs) >= MIN_UNKNOWN_COOLDOWN_MS;
         }
 
-        // Satuan km (> 1000m): update tiap turun 1 km (mis. 5000 -> <=4000, 2000 -> <=1000)
         if (lastNotifiedMeters > 1000) {
             int nextKmThreshold = ((lastNotifiedMeters - 1) / 1000) * 1000;
             return currentMeters <= nextKmThreshold;
         }
 
-        // Satuan meter (<= 1000m, termasuk saat sudah di 1 km): update jika <= setengahnya
         int halfThreshold = lastNotifiedMeters / 2;
         return currentMeters <= halfThreshold;
     }
@@ -324,6 +337,8 @@ public final class Republisher {
         if (nm == null) return;
         nm.cancel(NOTIFICATION_TAG, NOTIFICATION_ID);
         if (lastTag != null) nm.cancel(lastTag, NOTIFICATION_ID);
+        if (lastSecondTag != null) nm.cancel(lastSecondTag, NOTIFICATION_ID + 1);
         lastTag = null;
+        lastSecondTag = null;
     }
 }

@@ -11,9 +11,12 @@ public final class NavState {
     public static final int STYLE_REDMI   = 3; // Tipe D: Redmi Watch 3 (Grup A fix)
     public static final int STYLE_EMOJI   = 4; // Tipe E: Panah & Emoji
 
+    public static final long DEFAULT_DOUBLE_DELAY_MS = 1_800L;
+
     private static final String PREFS = "amazfitnav_prefs";
     private static final String KEY_STYLE = "notification_style";
     private static final String KEY_DOUBLE_RIGHT = "double_alert_right";
+    private static final String KEY_DOUBLE_DELAY_MS = "double_alert_delay_ms";
     private static volatile boolean loaded = false;
 
     public static volatile boolean listenerConnected = false;
@@ -28,6 +31,7 @@ public final class NavState {
     public static volatile boolean loudChannel = false;
     public static volatile int notificationStyle = STYLE_REDMI;
     public static volatile boolean doubleAlertRight = true;
+    public static volatile long doubleAlertDelayMs = DEFAULT_DOUBLE_DELAY_MS;
 
     private NavState() {}
 
@@ -37,6 +41,7 @@ public final class NavState {
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         notificationStyle = sp.getInt(KEY_STYLE, STYLE_REDMI);
         doubleAlertRight = sp.getBoolean(KEY_DOUBLE_RIGHT, true);
+        doubleAlertDelayMs = sp.getLong(KEY_DOUBLE_DELAY_MS, DEFAULT_DOUBLE_DELAY_MS);
         loaded = true;
     }
 
@@ -60,6 +65,19 @@ public final class NavState {
                     .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(KEY_DOUBLE_RIGHT, enabled)
+                    .apply();
+        }
+    }
+
+    public static void setDoubleAlertDelayMs(Context ctx, long delayMs) {
+        long clamped = Math.max(500L, Math.min(30_000L, delayMs));
+        doubleAlertDelayMs = clamped;
+        loaded = true;
+        if (ctx != null) {
+            ctx.getApplicationContext()
+                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(KEY_DOUBLE_DELAY_MS, clamped)
                     .apply();
         }
     }

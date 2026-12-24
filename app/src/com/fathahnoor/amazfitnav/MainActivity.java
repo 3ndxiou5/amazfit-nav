@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.media.AudioManager;
@@ -13,11 +14,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -26,6 +29,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.Locale;
+
 /** Diagnostics + switches. No external dependencies: builds fully offline. */
 public class MainActivity extends Activity {
 
@@ -33,6 +38,7 @@ public class MainActivity extends Activity {
     private static final String PROMO_URL = "https://s.shopee.co.id/1BOtoX5t5P";
     private static boolean splashShown = false;
 
+    private boolean darkMode = false;
     private TextView status;
     private TextView dump;
     private View mainMenuView;
@@ -45,8 +51,18 @@ public class MainActivity extends Activity {
         }
     };
 
+    private boolean isSystemDarkMode() {
+        int nightMode = getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK;
+        return nightMode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        darkMode = isSystemDarkMode();
+        setTheme(darkMode
+                ? android.R.style.Theme_DeviceDefault_NoActionBar
+                : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         super.onCreate(savedInstanceState);
 
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -75,7 +91,7 @@ public class MainActivity extends Activity {
         LinearLayout splash = new LinearLayout(this);
         splash.setOrientation(LinearLayout.VERTICAL);
         splash.setGravity(Gravity.CENTER);
-        splash.setBackgroundColor(Color.WHITE);
+        splash.setBackgroundColor(darkMode ? 0xFF121212 : Color.WHITE);
         int pad = Math.round(24 * density);
         splash.setPadding(pad, pad, pad, pad);
 
@@ -89,7 +105,7 @@ public class MainActivity extends Activity {
 
         TextView credit = new TextView(this);
         credit.setTextSize(14f);
-        credit.setTextColor(Color.DKGRAY);
+        credit.setTextColor(darkMode ? 0xFFE0E0E0 : Color.DKGRAY);
         credit.setTypeface(Typeface.MONOSPACE);
         credit.setGravity(Gravity.CENTER);
         splash.addView(credit);
@@ -128,6 +144,7 @@ public class MainActivity extends Activity {
 
     private View buildMainMenu() {
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(darkMode ? 0xFF121212 : Color.WHITE);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(16 * getResources().getDisplayMetrics().density);
@@ -139,6 +156,7 @@ public class MainActivity extends Activity {
 
         status = new TextView(this);
         status.setTextSize(14f);
+        status.setTextColor(darkMode ? 0xFFE0E0E0 : 0xFF222222);
         status.setPadding(0, pad, 0, pad);
         root.addView(status);
 
@@ -190,7 +208,7 @@ public class MainActivity extends Activity {
 
         dump = new TextView(this);
         dump.setTextSize(11f);
-        dump.setTextColor(Color.DKGRAY);
+        dump.setTextColor(darkMode ? 0xFF9E9E9E : Color.DKGRAY);
         dump.setPadding(0, pad, 0, 0);
         root.addView(dump);
 
@@ -259,9 +277,11 @@ public class MainActivity extends Activity {
         float density = getResources().getDisplayMetrics().density;
         int pad = Math.round(16 * density);
 
+        ScrollView dialogScroll = new ScrollView(this);
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(pad, pad / 2, pad, 0);
+        dialogScroll.addView(container);
 
         RadioGroup group = new RadioGroup(this);
         for (int i = 0; i < options.length; i++) {
@@ -275,7 +295,7 @@ public class MainActivity extends Activity {
         container.addView(group);
 
         View divider = new View(this);
-        divider.setBackgroundColor(0xFFCCCCCC);
+        divider.setBackgroundColor(darkMode ? 0xFF444444 : 0xFFCCCCCC);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(1 * density)));
         divLp.topMargin = Math.round(10 * density);
@@ -288,22 +308,69 @@ public class MainActivity extends Activity {
         cbDoubleRight.setChecked(NavState.doubleAlertRight);
         container.addView(cbDoubleRight);
 
+        LinearLayout delayRow = new LinearLayout(this);
+        delayRow.setOrientation(LinearLayout.HORIZONTAL);
+        delayRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = Math.round(8 * density);
+        delayRow.setLayoutParams(rowLp);
+
+        TextView delayLabel = new TextView(this);
+        delayLabel.setText("Jeda notif ke-2 (detik): ");
+        delayLabel.setTextSize(14f);
+        delayLabel.setTextColor(darkMode ? 0xFFE0E0E0 : 0xFF222222);
+        delayRow.addView(delayLabel);
+
+        EditText etDelay = new EditText(this);
+        etDelay.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        etDelay.setText(formatSeconds(NavState.doubleAlertDelayMs));
+        etDelay.setHint("1.8");
+        etDelay.setEnabled(NavState.doubleAlertRight);
+        etDelay.setLayoutParams(new LinearLayout.LayoutParams(
+                Math.round(80 * density), ViewGroup.LayoutParams.WRAP_CONTENT));
+        delayRow.addView(etDelay);
+
+        container.addView(delayRow);
+
+        cbDoubleRight.setOnCheckedChangeListener((btn, isChecked) -> etDelay.setEnabled(isChecked));
+
         new AlertDialog.Builder(this)
                 .setTitle("Setting notification style")
-                .setView(container)
+                .setView(dialogScroll)
                 .setPositiveButton("Simpan", (dialog, which) -> {
                     int checkedId = group.getCheckedRadioButtonId();
                     int chosenStyle = (checkedId >= 1000 && checkedId < 1000 + options.length)
                             ? (checkedId - 1000) : NavState.notificationStyle;
                     NavState.setStyle(this, chosenStyle);
                     NavState.setDoubleAlertRight(this, cbDoubleRight.isChecked());
+
+                    long delayMs = NavState.doubleAlertDelayMs;
+                    String rawDelay = etDelay.getText().toString().trim().replace(",", ".");
+                    if (!rawDelay.isEmpty()) {
+                        try {
+                            double sec = Double.parseDouble(rawDelay);
+                            delayMs = Math.round(sec * 1000.0);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    NavState.setDoubleAlertDelayMs(this, delayMs);
+
                     NavState.lastEvent = "style=" + NavState.styleName()
-                            + ", 2xRight=" + (NavState.doubleAlertRight ? "ON" : "OFF");
+                            + ", 2xRight=" + (NavState.doubleAlertRight
+                            ? ("ON (" + formatSeconds(NavState.doubleAlertDelayMs) + "s)") : "OFF");
                     Toast.makeText(this, "Tersimpan: " + NavState.styleName(), Toast.LENGTH_SHORT).show();
                     render();
                 })
                 .setNegativeButton("Batal", null)
                 .show();
+    }
+
+    private static String formatSeconds(long ms) {
+        if (ms % 1000L == 0L) {
+            return String.valueOf(ms / 1000L);
+        }
+        return String.format(Locale.US, "%.1f", ms / 1000.0);
     }
 
     @Override
@@ -350,7 +417,8 @@ public class MainActivity extends Activity {
         sb.append("notification access : ").append(listener).append('\n');
         sb.append("listener connected  : ").append(NavState.listenerConnected).append('\n');
         sb.append("notification style  : ").append(NavState.styleName()).append('\n');
-        sb.append("getar 2x kanan      : ").append(NavState.doubleAlertRight ? "ON" : "OFF").append('\n');
+        sb.append("getar 2x kanan      : ").append(NavState.doubleAlertRight
+                ? ("ON (" + formatSeconds(NavState.doubleAlertDelayMs) + " dtk)") : "OFF").append('\n');
         sb.append("isMusicActive()     : ").append(music).append('\n');
         sb.append("media bridge        : ").append(NavState.mediaBridgeOn ? "on" : "off").append('\n');
         sb.append("phone sound         : ").append(NavState.loudChannel ? "on" : "off").append('\n');
@@ -401,6 +469,7 @@ public class MainActivity extends Activity {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextSize(24f);
+        tv.setTextColor(darkMode ? Color.WHITE : 0xFF111111);
         tv.setGravity(Gravity.START);
         return tv;
     }
@@ -409,6 +478,7 @@ public class MainActivity extends Activity {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextSize(12f);
+        tv.setTextColor(darkMode ? 0xFFB0B0B0 : 0xFF555555);
         return tv;
     }
 
