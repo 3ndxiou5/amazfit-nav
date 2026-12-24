@@ -215,13 +215,14 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    private void showTestStyleDialog() {
+        private void showTestStyleDialog() {
         String[] options = {
                 "a. Tes Basic (huruf saja)",
                 "b. Tes ASCII 1 baris (===>, <===)",
                 "c. Tes Arrow Unicode (panah biasa)",
                 "d. Tes Redmi Watch 3 (\u2191 \u2190 \u2192 \u2193 \u25b2)",
-                "e. Tes Arrow & Emoji (+ warna)"
+                "e. Tes Arrow & Emoji (+ warna)",
+                "f. Tes Progress Bar & Dot-Matrix"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Test notification style")
@@ -251,7 +252,7 @@ public class MainActivity extends Activity {
                                 "A: \u2191 \u2190 \u2192 \u2193\nB: \u2191\u2190 \u2191\u2192\nC: (O) \u25b2"),
                                 3000L);
                         NavState.lastEvent = "test Redmi Watch 3 fired";
-                    } else {
+                    } else if (which == 4) {
                         ui.postDelayed(() -> Republisher.publishRaw(this,
                                 "Tes Tipe E (Arrow & Emoji)",
                                 "A: \u2190 \u2192 \u2191 \u2193 D: \u2b06 \u2b05 \u27a1\n"
@@ -259,11 +260,23 @@ public class MainActivity extends Activity {
                                         + "Warna: \ud83d\udfe2 \ud83d\udfe9 \u2705 \ud83d\udfe5 \ud83d\udfe1"),
                                 3000L);
                         NavState.lastEvent = "test Tipe E fired";
+                    } else {
+                        ui.postDelayed(() -> Republisher.publishRaw(this,
+                                "Tes Bar & Dot",
+                                "A: \u2588\u2588\u2588\u2591\u2591\u2591 \u2593\u2592\n"
+                                        + "B: \u25a0\u25a0\u25a0\u25a1\u25a1 \u25aa\u25ab\n"
+                                        + "C: \u25cf\u25cf\u25cf\u25cb\u25cb \u2022\u00b7\n"
+                                        + "D: \u2501\u2501\u2501\u2500\u2500\u2500 \u2550\u2550\n"
+                                        + "E: \u28ff\u28f7\u2807\n"
+                                        + "F: [====----]"),
+                                3000L);
+                        NavState.lastEvent = "test Bar & Dot fired";
                     }
                 })
                 .setNegativeButton("Batal", null)
                 .show();
     }
+
 
     private void showSelectStyleDialog() {
         String[] options = {
