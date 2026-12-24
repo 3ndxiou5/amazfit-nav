@@ -13,7 +13,9 @@ import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 
-/** Re-emits Maps navigation as an ordinary notification with smart throttling & 2x right-turn alert. */
+import java.util.Locale;
+
+/** Re-emits Maps navigation as an ordinary notification with smart throttling, progress bar & 2x right-turn alert. */
 public final class Republisher {
 
     public static final int NOTIFICATION_ID = 1001;
@@ -24,6 +26,7 @@ public final class Republisher {
     static final String CHANNEL_LOUD = "nav_loud";
 
     private static final long MIN_UNKNOWN_COOLDOWN_MS = 60_000L; // 1 menit untuk jarak tidak terbaca / sangat dekat
+    private static final int PROGRESS_BAR_SLOTS = 6;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Runnable pendingSecondAlert = null;
@@ -32,10 +35,11 @@ public final class Republisher {
     private static String lastSecondTag = null;
     private static int seq = 0;
 
-    // State filter anti-spam
+    // State filter anti-spam & progress bar
     private static Maneuver.Kind lastKind = null;
     private static String lastRoad = "";
     private static int lastNotifiedMeters = -1;
+    private static int legStartMeters = -1;
     private static long lastNotifiedTimeMs = 0L;
 
     private Republisher() {}
@@ -90,6 +94,10 @@ public final class Republisher {
                 NavState.lastEvent = "skip (" + kind.name() + " " + info.distance + ")";
                 return;
             }
+            boolean sameDirection = (lastKind == kind) && road.equalsIgnoreCase(lastRoad);
+            if (!sameDirection || legStartMeters <= 0 || currentMeters > legStartMeters) {
+                legStartMeters = currentMeters;
+            }
             lastKind = kind;
             lastRoad = road;
             lastNotifiedMeters = currentMeters;
@@ -105,7 +113,13 @@ public final class Republisher {
         } else {
             title = glyph + " " + info.distance;
         }
-        String body = (kind == Maneuver.Kind.ARRIVE) ? destText : road;
+
+        String baseRoad = (kind == Maneuver.Kind.ARRIVE) ? destText : road;
+        String progressBar = buildProgressBar(kind, currentMeters, probe);
+        String roadWithBar = progressBar.isEmpty() ? baseRoad : (progressBar + " " + baseRoad);
+        String body = (style == NavState.STYLE_DOT_MATRIX)
+                ? (kind.dotMatrixArt + "\n" + roadWithBar)
+                : roadWithBar;
 
         boolean sendTwice = NavState.doubleAlertRight
                 && isDoubleAlertManeuver(kind)
@@ -128,6 +142,28 @@ public final class Republisher {
             };
             MAIN.postDelayed(pendingSecondAlert, delayMs);
         }
+    }
+
+    private static String buildProgressBar(Maneuver.Kind kind, int currentMeters, boolean probe) {
+        if (!NavState.progressBarEnabled || kind == Maneuver.Kind.ARRIVE) return "";
+        if (probe) {
+            return formatDots(3); // preview 50% (●●●○○○) saat tes/probe
+        }
+        if (currentMeters < 0 || legStartMeters <= 0) return "";
+        double progress = 1.0 - ((double) currentMeters / (double) legStartMeters);
+        if (progress < 0.0) progress = 0.0;
+        if (progress > 1.0) progress = 1.0;
+        int filled = Math.max(1, Math.min(PROGRESS_BAR_SLOTS,
+                (int) Math.round(progress * PROGRESS_BAR_SLOTS)));
+        return formatDots(filled);
+    }
+
+    private static String formatDots(int filled) {
+        StringBuilder sb = new StringBuilder(PROGRESS_BAR_SLOTS);
+        for (int i = 0; i < PROGRESS_BAR_SLOTS; i++) {
+            sb.append(i < filled ? '\u25cf' : '\u25cb'); // ● dan ○
+        }
+        return sb.toString();
     }
 
     private static void postNotification(Context ctx, NotificationManager nm,
@@ -182,15 +218,6 @@ public final class Republisher {
         NavState.lastEvent = "published #" + NavState.published + (isSecond ? " (2x)" : " (alert)");
     }
 
-    /**
-     * Aturan anti-spam:
-     * 1. Arah/jalan berubah -> langsung kirim.
-     * 2. Arah lurus satuan km (>= 1000m) -> diam sampai ada belokan/putar/bundaran.
-     * 3. Jarak tidak berkurang (atau menjauh) -> diam.
-     * 4. Satuan km (> 1000m) -> kirim hanya tiap berkurang 1 km (5->4->3->2->1 km).
-     * 5. Satuan meter (<= 1000m) -> kirim hanya jika jarak <= setengah dari notif sebelumnya.
-     *    Jika sudah sangat dekat (<= 25m) atau tanpa data meter -> jeda minimal 1 menit.
-     */
     private static boolean shouldNotifyWatch(Maneuver.Kind kind, String road,
                                              int currentMeters, long now) {
         if (lastKind == null) return true;
@@ -234,7 +261,7 @@ public final class Republisher {
         if (meters >= 0) {
             return meters < 1000;
         }
-        String d = info.distance == null ? "" : info.distance.toLowerCase(java.util.Locale.ROOT);
+        String d = info.distance == null ? "" : info.distance.toLowerCase(Locale.ROOT);
         return d.contains("m") && !d.contains("km") && !d.contains("mi");
     }
 
@@ -242,7 +269,7 @@ public final class Republisher {
         if (info.distanceToTurnMeters >= 0) return info.distanceToTurnMeters;
         if (info.distance == null || info.distance.isEmpty()) return -1;
         try {
-            String t = info.distance.trim().toLowerCase(java.util.Locale.ROOT).replace(",", ".");
+            String t = info.distance.trim().toLowerCase(Locale.ROOT).replace(",", ".");
             String num = t.replaceAll("[^0-9.]", "");
             if (num.isEmpty()) return -1;
             double v = Double.parseDouble(num);
@@ -275,7 +302,7 @@ public final class Republisher {
         if (instruction == null || instruction.isEmpty()) return "Google Maps";
         String s = instruction.trim();
         String[] markers = {" onto ", " toward ", " towards ", " on ", " ke ", " menuju "};
-        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        String lower = s.toLowerCase(Locale.ROOT);
         for (String m : markers) {
             int i = lower.lastIndexOf(m);
             if (i >= 0 && i + m.length() < s.length()) {
@@ -331,6 +358,7 @@ public final class Republisher {
         lastKind = null;
         lastRoad = "";
         lastNotifiedMeters = -1;
+        legStartMeters = -1;
         lastNotifiedTimeMs = 0L;
 
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);

@@ -143,11 +143,33 @@ public class MainActivity extends Activity {
     }
 
     private View buildMainMenu() {
+        float density = getResources().getDisplayMetrics().density;
+        int pad = Math.round(12 * density);
+
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(darkMode ? 0xFF121212 : Color.WHITE);
+        scroll.setClipToPadding(false);
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top, bottom, left, right;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets sys = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars());
+                top = sys.top;
+                bottom = sys.bottom;
+                left = sys.left;
+                right = sys.right;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+                left = insets.getSystemWindowInsetLeft();
+                right = insets.getSystemWindowInsetRight();
+            }
+            v.setPadding(left, top, right, bottom);
+            return insets;
+        });
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(16 * getResources().getDisplayMetrics().density);
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root);
 
@@ -155,59 +177,61 @@ public class MainActivity extends Activity {
         root.addView(caption("Mirrors Google Maps turn-by-turn to your smartwatch."));
 
         status = new TextView(this);
-        status.setTextSize(14f);
+        status.setTextSize(12.5f);
         status.setTextColor(darkMode ? 0xFFE0E0E0 : 0xFF222222);
-        status.setPadding(0, pad, 0, pad);
+        status.setPadding(0, Math.round(8 * density), 0, Math.round(10 * density));
         root.addView(status);
 
-        root.addView(button("1. Grant notification access", v -> {
-            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            NavState.lastEvent = "opened notification-access settings";
-        }));
+        // Baris 1 (3 kolom)
+        root.addView(buttonRow(
+                gridButton("1. Access\nNotif", v -> {
+                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                    NavState.lastEvent = "opened notification-access settings";
+                }),
+                gridButton("2. Send\nProbe", v -> {
+                    NavListenerService.probe(this, "Turn right onto Jl. Sudirman", "200m");
+                    NavState.lastEvent = "probe posted";
+                }),
+                gridButton("2b. Cycle\nArrows", v -> {
+                    demoArrows();
+                    NavState.lastEvent = "cycling maneuver arrows on the watch";
+                })
+        ));
 
-        root.addView(button("2. Send probe notification", v -> {
-            NavListenerService.probe(this, "Turn right onto Jl. Sudirman", "200m");
-            NavState.lastEvent = "probe posted";
-        }));
+        // Baris 2 (3 kolom)
+        root.addView(buttonRow(
+                gridButton("3. Media\nBridge", v -> {
+                    NavState.mediaBridgeOn = !NavState.mediaBridgeOn;
+                    if (!NavState.mediaBridgeOn) MediaBridge.stop();
+                    NavState.lastEvent = "media bridge " + (NavState.mediaBridgeOn ? "on" : "off");
+                }),
+                gridButton("4. Phone\nSound", v ->
+                        NavState.loudChannel = !NavState.loudChannel),
+                gridButton("5. Clear\nNotif", v -> {
+                    Republisher.cancel(this);
+                    NavState.lastEvent = "mirrored notification cleared";
+                })
+        ));
 
-        root.addView(button("2b. Cycle all maneuver arrows (watch check)", v -> {
-            demoArrows();
-            NavState.lastEvent = "cycling maneuver arrows on the watch";
-        }));
-
-        root.addView(button("3. Toggle media-session bridge", v -> {
-            NavState.mediaBridgeOn = !NavState.mediaBridgeOn;
-            if (!NavState.mediaBridgeOn) MediaBridge.stop();
-            NavState.lastEvent = "media bridge "
-                    + (NavState.mediaBridgeOn ? "on" : "off");
-        }));
-
-        root.addView(button("4. Toggle phone sound", v ->
-                NavState.loudChannel = !NavState.loudChannel));
-
-        root.addView(button("6. Test with 3-second warning", v -> {
-            for (int s = 3; s >= 1; s--) {
-                final int left = s;
-                ui.postDelayed(() -> Toast
-                        .makeText(this, "Notification in " + left + "...", Toast.LENGTH_SHORT)
-                        .show(), (3 - s) * 1000L);
-            }
-            ui.postDelayed(() -> NavListenerService.probe(this,
-                    "Turn right onto Jl. Sudirman", "200m"), 3000L);
-            NavState.lastEvent = "3s warning test fired";
-        }));
-
-        root.addView(button("7. Test notification style", v -> showTestStyleDialog()));
-
-        root.addView(button("8. Setting notification style", v -> showSelectStyleDialog()));
-
-        root.addView(button("5. Clear mirrored notification", v -> {
-            Republisher.cancel(this);
-            NavState.lastEvent = "mirrored notification cleared";
-        }));
+        // Baris 3 (3 kolom)
+        root.addView(buttonRow(
+                gridButton("6. Test\n3s Delay", v -> {
+                    for (int s = 3; s >= 1; s--) {
+                        final int left = s;
+                        ui.postDelayed(() -> Toast
+                                .makeText(this, "Notification in " + left + "...", Toast.LENGTH_SHORT)
+                                .show(), (3 - s) * 1000L);
+                    }
+                    ui.postDelayed(() -> NavListenerService.probe(this,
+                            "Turn right onto Jl. Sudirman", "200m"), 3000L);
+                    NavState.lastEvent = "3s warning test fired";
+                }),
+                gridButton("7. Test\nStyle", v -> showTestStyleDialog()),
+                gridButton("8. Style\nSettings", v -> showSelectStyleDialog())
+        ));
 
         dump = new TextView(this);
-        dump.setTextSize(11f);
+        dump.setTextSize(10.5f);
         dump.setTextColor(darkMode ? 0xFF9E9E9E : Color.DKGRAY);
         dump.setPadding(0, pad, 0, 0);
         root.addView(dump);
@@ -215,14 +239,54 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-        private void showTestStyleDialog() {
+    private LinearLayout buttonRow(Button b1, Button b2, Button b3) {
+        float density = getResources().getDisplayMetrics().density;
+        int gap = Math.round(6 * density);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = gap;
+        row.setLayoutParams(rowLp);
+
+        Button[] cols = {b1, b2, b3};
+        for (int i = 0; i < cols.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (i > 0) lp.leftMargin = gap;
+            cols[i].setLayoutParams(lp);
+            row.addView(cols[i]);
+        }
+        return row;
+    }
+
+    private Button gridButton(String text, View.OnClickListener l) {
+        float density = getResources().getDisplayMetrics().density;
+        int padH = Math.round(4 * density);
+        int padV = Math.round(10 * density);
+
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(12f);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(padH, padV, padH, padV);
+        b.setMinHeight(Math.round(52 * density));
+        b.setMinimumHeight(Math.round(52 * density));
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    private void showTestStyleDialog() {
         String[] options = {
                 "a. Tes Basic (huruf saja)",
                 "b. Tes ASCII 1 baris (===>, <===)",
                 "c. Tes Arrow Unicode (panah biasa)",
                 "d. Tes Redmi Watch 3 (\u2191 \u2190 \u2192 \u2193 \u25b2)",
                 "e. Tes Arrow & Emoji (+ warna)",
-                "f. Tes Progress Bar & Dot-Matrix"
+                "f. Tes Progress Bar & Dot-Matrix",
+                "g. Tes Dot-Matrix (Panah 5 Baris)"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Test notification style")
@@ -260,7 +324,7 @@ public class MainActivity extends Activity {
                                         + "Warna: \ud83d\udfe2 \ud83d\udfe9 \u2705 \ud83d\udfe5 \ud83d\udfe1"),
                                 3000L);
                         NavState.lastEvent = "test Tipe E fired";
-                    } else {
+                    } else if (which == 5) {
                         ui.postDelayed(() -> Republisher.publishRaw(this,
                                 "Tes Bar & Dot",
                                 "A: \u2588\u2588\u2588\u2591\u2591\u2591 \u2593\u2592\n"
@@ -271,12 +335,17 @@ public class MainActivity extends Activity {
                                         + "F: [====----]"),
                                 3000L);
                         NavState.lastEvent = "test Bar & Dot fired";
+                    } else {
+                        ui.postDelayed(() -> Republisher.publishRaw(this,
+                                "\u2192 200m (Dot-Matrix)",
+                                Maneuver.Kind.RIGHT.dotMatrixArt + "\n\u25cf\u25cf\u25cf\u25cb\u25cb\u25cb Sudirman"),
+                                3000L);
+                        NavState.lastEvent = "test Dot-Matrix fired";
                     }
                 })
                 .setNegativeButton("Batal", null)
                 .show();
     }
-
 
     private void showSelectStyleDialog() {
         String[] options = {
@@ -284,7 +353,8 @@ public class MainActivity extends Activity {
                 "Tipe B: ASCII 1 baris (^^^, <===, ===>)",
                 "Tipe C: Arrow Unicode (\u2b06 \u2b05 \u27a1 \u2b07)",
                 "Tipe D: Redmi Watch 3 (\u2191 \u2190 \u2192 \u2193 \u25b2)",
-                "Tipe E: Arrow & Emoji (\u2b06\ufe0f \u2b05\ufe0f \u27a1\ufe0f \u21a9\ufe0f \ud83c\udfc1)"
+                "Tipe E: Arrow & Emoji (\u2b06\ufe0f \u2b05\ufe0f \u27a1\ufe0f \u21a9\ufe0f \ud83c\udfc1)",
+                "Tipe F: Dot-Matrix (Panah Titik Multi-Baris)"
         };
 
         float density = getResources().getDisplayMetrics().density;
@@ -315,6 +385,11 @@ public class MainActivity extends Activity {
         divLp.bottomMargin = Math.round(10 * density);
         divider.setLayoutParams(divLp);
         container.addView(divider);
+
+        CheckBox cbProgressBar = new CheckBox(this);
+        cbProgressBar.setText("Tampilkan Progress Bar (\u25cf\u25cf\u25cf\u25cb\u25cb\u25cb)");
+        cbProgressBar.setChecked(NavState.progressBarEnabled);
+        container.addView(cbProgressBar);
 
         CheckBox cbDoubleRight = new CheckBox(this);
         cbDoubleRight.setText("Getar 2x untuk Kanan / Putar Balik / Bundaran (satuan meter)");
@@ -356,6 +431,7 @@ public class MainActivity extends Activity {
                     int chosenStyle = (checkedId >= 1000 && checkedId < 1000 + options.length)
                             ? (checkedId - 1000) : NavState.notificationStyle;
                     NavState.setStyle(this, chosenStyle);
+                    NavState.setProgressBarEnabled(this, cbProgressBar.isChecked());
                     NavState.setDoubleAlertRight(this, cbDoubleRight.isChecked());
 
                     long delayMs = NavState.doubleAlertDelayMs;
@@ -370,6 +446,7 @@ public class MainActivity extends Activity {
                     NavState.setDoubleAlertDelayMs(this, delayMs);
 
                     NavState.lastEvent = "style=" + NavState.styleName()
+                            + ", bar=" + (NavState.progressBarEnabled ? "ON" : "OFF")
                             + ", 2xRight=" + (NavState.doubleAlertRight
                             ? ("ON (" + formatSeconds(NavState.doubleAlertDelayMs) + "s)") : "OFF");
                     Toast.makeText(this, "Tersimpan: " + NavState.styleName(), Toast.LENGTH_SHORT).show();
@@ -430,6 +507,7 @@ public class MainActivity extends Activity {
         sb.append("notification access : ").append(listener).append('\n');
         sb.append("listener connected  : ").append(NavState.listenerConnected).append('\n');
         sb.append("notification style  : ").append(NavState.styleName()).append('\n');
+        sb.append("progress bar        : ").append(NavState.progressBarEnabled ? "ON" : "OFF").append('\n');
         sb.append("getar 2x kanan      : ").append(NavState.doubleAlertRight
                 ? ("ON (" + formatSeconds(NavState.doubleAlertDelayMs) + " dtk)") : "OFF").append('\n');
         sb.append("isMusicActive()     : ").append(music).append('\n');
@@ -481,7 +559,7 @@ public class MainActivity extends Activity {
     private TextView heading(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(24f);
+        tv.setTextSize(20f);
         tv.setTextColor(darkMode ? Color.WHITE : 0xFF111111);
         tv.setGravity(Gravity.START);
         return tv;
@@ -490,20 +568,8 @@ public class MainActivity extends Activity {
     private TextView caption(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(12f);
+        tv.setTextSize(11.5f);
         tv.setTextColor(darkMode ? 0xFFB0B0B0 : 0xFF555555);
         return tv;
-    }
-
-    private Button button(String text, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Math.round(8 * getResources().getDisplayMetrics().density);
-        b.setLayoutParams(lp);
-        return b;
     }
 }
