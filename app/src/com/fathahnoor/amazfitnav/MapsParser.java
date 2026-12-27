@@ -10,6 +10,7 @@ import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -27,7 +28,7 @@ import java.util.regex.Pattern;
  * - Android 10-15 (Classic):   title may be distance-only ("200 m") with street/maneuver in
  *                              text/bigText/textLines, or combined ("200 m · Jl. ...").
  * - Icon-only fallback:        when no text carries a turn word, reads the maneuver arrow
- *                              from Notification.getLargeIcon() (beta heuristics).
+ *                              from Notification.getLargeIcon().
  */
 public final class MapsParser {
 
@@ -59,6 +60,7 @@ public final class MapsParser {
         public Maneuver.Kind iconKind = null;
         public String kindSource = "fallback";
         public String iconDebug = "";
+        public String iconArt = "";
 
         public Maneuver.Kind resolvedKind() {
             if (textKind != null && textKind != Maneuver.Kind.STRAIGHT) {
@@ -252,7 +254,6 @@ public final class MapsParser {
                 info.kindSource = "icon";
             }
         } else if (ctx != null) {
-            // Tetap catat ada/tidaknya ikon untuk diagnostik
             info.iconDebug = (n.getLargeIcon() != null ? "present(skipped-text-turn)" : "none");
         }
 
@@ -277,6 +278,12 @@ public final class MapsParser {
         sb.append("_kindSource = ").append(info.kindSource).append('\n');
         if (!info.iconDebug.isEmpty()) {
             sb.append("_iconDebug = ").append(info.iconDebug).append('\n');
+        }
+        if (!info.iconArt.isEmpty()) {
+            sb.append("_iconArt =\n");
+            for (String line : info.iconArt.split("\n")) {
+                sb.append("    ").append(line).append('\n');
+            }
         }
         return sb.toString();
     }
@@ -351,8 +358,8 @@ public final class MapsParser {
     }
 
     /**
-     * Heuristic classifier for white/dark maneuver arrow icons (transparent bg,
-     * opaque rounded square, or circular teal/green badge with white arrow inside).
+     * Heuristic classifier for maneuver arrow icons (transparent bg, opaque rounded
+     * square, or badge), using enclosed-hole topology plus centroid/run geometry.
      */
     private static Maneuver.Kind classifyArrowBitmap(Bitmap bmp, NavInfo info) {
         int s = bmp.getWidth();
@@ -383,7 +390,6 @@ public final class MapsParser {
         String mode;
 
         if (borderTransparent >= borderTotal * 0.45f) {
-            // Cek apakah piksel opaque adalah panah langsung atau lencana bulat/kotak berisi panah
             int oMinX = s, oMinY = h, oMaxX = -1, oMaxY = -1, oCount = 0;
             Map<Integer, Integer> opaqueBins = new HashMap<>();
             for (int y = 0; y < h; y++) {
@@ -408,7 +414,7 @@ public final class MapsParser {
             int obh = oMaxY - oMinY + 1;
             float alphaFill = oCount / (float) Math.max(1, obw * obh);
             int domColor = dominantColor(opaqueBins);
-            int nearDom = countNearColor(px, oCount, domColor, true);
+            int nearDom = countNearColor(px, domColor);
             float domFrac = nearDom / (float) Math.max(1, oCount);
 
             if (alphaFill >= 0.55f && domFrac >= 0.45f && domFrac < 0.92f) {
@@ -434,7 +440,7 @@ public final class MapsParser {
             int bgColor = dominantColor(borderColorBins);
             int opaqueTotal = 0;
             for (int c : px) if (Color.alpha(c) >= 128) opaqueTotal++;
-            int nearBg = countNearColor(px, opaqueTotal, bgColor, false);
+            int nearBg = countNearColor(px, bgColor);
             float bgFrac = nearBg / (float) Math.max(1, opaqueTotal);
             if (bgFrac < 0.45f) {
                 info.iconDebug = String.format(Locale.US, "mode=opaque-noisy bgFrac=%.2f", bgFrac);
@@ -508,11 +514,16 @@ public final class MapsParser {
         float midR2 = fractionRowsWithRuns(fg, s, minX, maxX, minY, maxY, 0.35f, 0.62f, minGap, 2);
         float botR2 = fractionRowsWithRuns(fg, s, minX, maxX, minY, maxY, 0.68f, 0.90f, minGap, 2);
         float botR1 = fractionRowsWithOneRun(fg, s, minX, maxX, minY, maxY, 0.78f, 0.96f);
+        int holes = countEnclosedHoles(fg, s, h, minX, maxX, minY, maxY);
 
         Maneuver.Kind detected = null;
-        if (botR2 >= 0.40f && Math.abs(topX - 0.5f) < 0.25f) {
+        if (botR2 >= 0.40f && holes == 0 && Math.abs(shift) < 0.22f
+                && Math.abs(topX - 0.5f) < 0.28f) {
             detected = Maneuver.Kind.UTURN;
-        } else if (midR2 >= 0.48f && botR1 >= 0.55f && Math.abs(topX - 0.5f) < 0.22f) {
+        } else if ((holes >= 1 && botR1 >= 0.45f)
+                || (midR2 >= 0.50f && botR1 >= 0.55f && botR2 < 0.35f
+                    && botX >= 0.22f && botX <= 0.78f
+                    && Math.abs(shift) < 0.28f && Math.abs(topX - 0.5f) < 0.25f)) {
             detected = Maneuver.Kind.ROUNDABOUT;
         } else if (shift <= -0.10f) {
             detected = (leftTipY < 0.26f) ? Maneuver.Kind.SLIGHT_LEFT : Maneuver.Kind.LEFT;
@@ -526,10 +537,94 @@ public final class MapsParser {
         }
 
         info.iconDebug = String.format(Locale.US,
-                "mode=%s fill=%.2f topX=%.2f botX=%.2f sh=%.2f lY=%.2f rY=%.2f bR2=%.2f mR2=%.2f bR1=%.2f bias=%.2f -> %s",
-                mode, fill, topX, botX, shift, leftTipY, rightTipY, botR2, midR2, botR1, lrBias,
+                "mode=%s fill=%.2f topX=%.2f botX=%.2f sh=%.2f lY=%.2f rY=%.2f bR2=%.2f mR2=%.2f bR1=%.2f holes=%d bias=%.2f -> %s",
+                mode, fill, topX, botX, shift, leftTipY, rightTipY, botR2, midR2, botR1, holes, lrBias,
                 detected == null ? "null" : detected.name());
+        info.iconArt = buildIconAscii(fg, s, minX, maxX, minY, maxY);
         return detected;
+    }
+
+    private static int countEnclosedHoles(boolean[] fg, int w, int h,
+                                          int minX, int maxX, int minY, int maxY) {
+        boolean[] visited = new boolean[w * h];
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+
+        for (int x = 0; x < w; x++) {
+            enqueueIfBg(fg, visited, q, x, 0, w, h);
+            enqueueIfBg(fg, visited, q, x, h - 1, w, h);
+        }
+        for (int y = 1; y < h - 1; y++) {
+            enqueueIfBg(fg, visited, q, 0, y, w, h);
+            enqueueIfBg(fg, visited, q, w - 1, y, w, h);
+        }
+        floodFill(fg, visited, q, w, h);
+
+        int holes = 0;
+        int minHolePixels = Math.max(6, Math.round((maxX - minX + 1) * (maxY - minY + 1) * 0.01f));
+        for (int y = minY; y <= maxY; y++) {
+            for (int x = minX; x <= maxX; x++) {
+                int idx = y * w + x;
+                if (!fg[idx] && !visited[idx]) {
+                    visited[idx] = true;
+                    q.add(idx);
+                    int area = floodFill(fg, visited, q, w, h);
+                    if (area >= minHolePixels) holes++;
+                }
+            }
+        }
+        return holes;
+    }
+
+    private static void enqueueIfBg(boolean[] fg, boolean[] visited, ArrayDeque<Integer> q,
+                                    int x, int y, int w, int h) {
+        int idx = y * w + x;
+        if (!fg[idx] && !visited[idx]) {
+            visited[idx] = true;
+            q.add(idx);
+        }
+    }
+
+    private static int floodFill(boolean[] fg, boolean[] visited, ArrayDeque<Integer> q,
+                                 int w, int h) {
+        int count = 0;
+        while (!q.isEmpty()) {
+            int idx = q.poll();
+            count++;
+            int x = idx % w;
+            int y = idx / w;
+            if (x > 0)     enqueueIfBg(fg, visited, q, x - 1, y, w, h);
+            if (x < w - 1) enqueueIfBg(fg, visited, q, x + 1, y, w, h);
+            if (y > 0)     enqueueIfBg(fg, visited, q, x, y - 1, w, h);
+            if (y < h - 1) enqueueIfBg(fg, visited, q, x, y + 1, w, h);
+        }
+        return count;
+    }
+
+    private static String buildIconAscii(boolean[] fg, int s,
+                                         int minX, int maxX, int minY, int maxY) {
+        int cols = 12;
+        int rows = 10;
+        int bw = Math.max(1, maxX - minX + 1);
+        int bh = Math.max(1, maxY - minY + 1);
+        StringBuilder sb = new StringBuilder();
+        for (int r = 0; r < rows; r++) {
+            if (r > 0) sb.append('\n');
+            int y0 = minY + (r * bh) / rows;
+            int y1 = Math.max(y0, minY + ((r + 1) * bh) / rows - 1);
+            for (int c = 0; c < cols; c++) {
+                int x0 = minX + (c * bw) / cols;
+                int x1 = Math.max(x0, minX + ((c + 1) * bw) / cols - 1);
+                int on = 0, tot = 0;
+                for (int y = y0; y <= Math.min(y1, maxY); y++) {
+                    for (int x = x0; x <= Math.min(x1, maxX); x++) {
+                        tot++;
+                        if (fg[y * s + x]) on++;
+                    }
+                }
+                sb.append(on * 2 >= tot ? '#' : '.');
+            }
+        }
+        return sb.toString();
     }
 
     private static float fractionRowsWithRuns(boolean[] fg, int stride, int minX, int maxX,
@@ -601,11 +696,10 @@ public final class MapsParser {
         return Color.rgb((bestKey >> 16) & 0xFF, (bestKey >> 8) & 0xFF, bestKey & 0xFF);
     }
 
-    private static int countNearColor(int[] px, int fallback, int target, boolean checkAlpha) {
+    private static int countNearColor(int[] px, int target) {
         int count = 0;
         for (int c : px) {
-            if (checkAlpha && Color.alpha(c) < 128) continue;
-            if (!checkAlpha && Color.alpha(c) < 128) continue;
+            if (Color.alpha(c) < 128) continue;
             if (colorDistSq(c, target) <= 55 * 55) count++;
         }
         return count;
@@ -681,11 +775,11 @@ public final class MapsParser {
     private static String extractDistanceToken(String s) {
         Matcher m = DISTANCE_TOKEN.matcher(s);
         if (!m.find()) return "";
-        return (m.group(1) + m.group(2)).replace(" ", "");
+        return (m.group(1) + m.group(2)).replaceAll("\\s+", "");
     }
 
     private static String compactDistanceToken(String raw) {
-        return raw == null ? "" : raw.replace(" ", "");
+        return raw == null ? "" : raw.replaceAll("\\s+", "");
     }
 
     private static int metersFrom(String s) {
@@ -719,7 +813,12 @@ public final class MapsParser {
     }
 
     private static String text(CharSequence cs) {
-        return cs == null ? "" : cs.toString().replace('\n', ' ').trim();
+        if (cs == null) return "";
+        return cs.toString()
+                .replace('\u00a0', ' ')
+                .replace('\u202f', ' ')
+                .replace('\n', ' ')
+                .trim();
     }
 
     public static String dumpExtras(Bundle e) {
