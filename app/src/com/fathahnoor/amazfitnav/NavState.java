@@ -34,7 +34,7 @@ public final class NavState {
     private static final String LOG_PREV_FILE = "rawdump_log.prev.txt";
     private static final long MAX_LOG_BYTES = 256L * 1024L;
     private static final int MAX_DUMP_CHARS = 3500;
-    private static final long MIN_DIST_ONLY_LOG_INTERVAL_MS = 10_000L;
+    private static final long MIN_DIST_ONLY_LOG_INTERVAL_MS = 20_000L;
     private static final Object LOG_LOCK = new Object();
     private static String lastStateSig = "";
     private static String lastDistVal = "";
@@ -149,19 +149,28 @@ public final class NavState {
         String dump = safe(dumpText);
         if (inst.isEmpty() && dist.isEmpty() && dump.isEmpty()) return;
 
+        // Kelompokkan skip-throttle & skip-unchanged agar pergantian keduanya tiap detik tidak memenuhi log
+        String evBucket = ("skip-throttle".equals(ev) || "skip-unchanged".equals(ev))
+                ? "skip-dup" : ev;
         String keysSig = extractKeysSignature(dump);
-        String stateSig = ev + "|" + k + "|" + src + "|" + inst + "|" + icDbg + "|" + keysSig;
+        String stateSig = evBucket + "|" + k + "|" + src + "|" + inst + "|" + icDbg + "|" + keysSig;
         long now = System.currentTimeMillis();
 
         synchronized (LOG_LOCK) {
             boolean stateChanged = !stateSig.equals(lastStateSig);
             boolean forcePublish = ev.startsWith("publish");
-            boolean distChangedSlow = !dist.equals(lastDistVal)
+            boolean isDupSkip = "skip-dup".equals(evBucket);
+            boolean distChangedSlow = !isDupSkip && !dist.equals(lastDistVal)
                     && (now - lastLogTimeMs) >= MIN_DIST_ONLY_LOG_INTERVAL_MS;
 
             if (!stateChanged && !forcePublish && !distChangedSlow) {
                 return;
             }
+            // Abaikan skip-dup yang hanya berbeda bucket setelah publish pada belokan yang sama
+            if (isDupSkip && lastStateSig.startsWith("publish|" + k + "|" + src + "|" + inst + "|" + icDbg + "|")) {
+                return;
+            }
+
             lastStateSig = stateSig;
             lastDistVal = dist;
             lastLogTimeMs = now;
@@ -269,8 +278,9 @@ public final class NavState {
             int eq = line.indexOf(" = ");
             if (eq > 0) {
                 String k = line.substring(0, eq).trim();
-                if (!k.equals("_iconDebug") && !k.equals("_resolvedKind")
-                        && !k.equals("_kindSource") && !k.equals("android.progress")) {
+                if (!k.equals("_iconDebug") && !k.equals("_iconArt")
+                        && !k.equals("_resolvedKind") && !k.equals("_kindSource")
+                        && !k.equals("android.progress")) {
                     sb.append(k).append(',');
                 }
             }
