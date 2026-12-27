@@ -297,7 +297,7 @@ public final class Republisher {
         v.vibrate(VibrationEffect.createWaveform(BUZZ, -1), attr);
     }
 
-    static String shortRoad(String instruction, Maneuver.Kind kind) {
+        static String shortRoad(String instruction, Maneuver.Kind kind) {
         if (instruction == null || instruction.isEmpty()) return "Google Maps";
         String s = instruction.trim();
         String[] markers = {" onto ", " toward ", " towards ", " on ", " ke ", " menuju "};
@@ -309,9 +309,11 @@ public final class Republisher {
                 break;
             }
         }
-        s = s.replaceFirst("(?i)^(jl\\.?|jalan)\\s+", "");
+        s = s.replaceFirst("(?i)^(?:toward|towards|onto|on|ke|menuju)\\s+", "").trim();
+        s = s.replaceAll("(?i)\\b(?:jl\\.?|jalan)\\s+", "").trim();
         return truncate(s, 24);
     }
+
 
     private static String truncate(String s, int max) {
         if (s.length() <= max) return s;
