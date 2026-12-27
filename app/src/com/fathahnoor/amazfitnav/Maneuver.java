@@ -1,6 +1,7 @@
 package com.fathahnoor.amazfitnav;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Classifies a Google Maps guidance string into a maneuver, supporting 6 watch styles:
@@ -12,6 +13,19 @@ import java.util.Locale;
  * F: Dot-Matrix (multi-line bullet arrows for watches supporting newlines)
  */
 public final class Maneuver {
+
+    private static final Pattern PAT_UTURN = Pattern.compile(
+            "\\b(u[-\\s]?turn|uturn|putar\\s+balik|balik\\s+arah)\\b");
+    private static final Pattern PAT_ROUNDABOUT = Pattern.compile(
+            "\\b(roundabout|rotary|traffic\\s+circle|bundaran)\\b|\\btake\\s+the\\s+\\d+(st|nd|rd|th)\\s+exit\\b");
+    private static final Pattern PAT_ARRIVE = Pattern.compile(
+            "\\b(arriv\\w*|destination|tiba|sampai\\s+di\\s+tujuan|tujuan\\s+anda)\\b");
+    private static final Pattern PAT_SLIGHT = Pattern.compile(
+            "\\b(slight\\w*|sedikit|serong|agak|condong|bear\\s+(?:left|right)|keep\\s+(?:left|right)|stay\\s+(?:left|right)|tetap\\s+di\\s+(?:kiri|kanan)|(?:jalur|lajur)\\s+(?:kiri|kanan))\\b");
+    private static final Pattern PAT_LEFT = Pattern.compile("\\b(left|kiri)\\b");
+    private static final Pattern PAT_RIGHT = Pattern.compile("\\b(right|kanan)\\b");
+    private static final Pattern PAT_STRAIGHT = Pattern.compile(
+            "\\b(straight|continue|lurus|lanjut\\w*|terus|go\\s+straight|head\\s+(?:north|south|east|west))\\b");
 
     public enum Kind {
         STRAIGHT(
@@ -134,11 +148,13 @@ public final class Maneuver {
         if (instruction != null && !instruction.isEmpty()) {
             String s = instruction.toLowerCase(Locale.ROOT);
             if (contains(s, "belok", "kiri", "kanan", "lurus", "putar", "bundaran",
-                    "tiba", "sampai", "tujuan", "menuju", "tetap di", "ambil jalan", "sedikit")) {
+                    "tiba", "sampai", "tujuan", "menuju", "tetap di", "ambil jalan",
+                    "sedikit", "serong", "agak")) {
                 return true;
             }
             if (contains(s, "turn", "left", "right", "straight", "continue", "u-turn",
-                    "roundabout", "arriv", "destination", "toward", "onto", "keep ", "slight", "head ")) {
+                    "roundabout", "arriv", "destination", "toward", "onto", "keep ", "slight",
+                    "head ", "bear ", "stay ")) {
                 return false;
             }
         }
@@ -146,29 +162,36 @@ public final class Maneuver {
         return "id".equals(lang) || "in".equals(lang);
     }
 
-    public static Kind of(String instruction) {
-        if (instruction == null || instruction.isEmpty()) return Kind.STRAIGHT;
+    /** Returns null when no explicit maneuver keyword exists (e.g. street name only). */
+    public static Kind ofOrNull(String instruction) {
+        if (instruction == null || instruction.isEmpty()) return null;
         String s = instruction.toLowerCase(Locale.ROOT);
 
-        if (contains(s, "u-turn", "u turn", "uturn", "putar balik", "balik arah")) {
+        if (PAT_UTURN.matcher(s).find()) {
             return Kind.UTURN;
         }
-        if (contains(s, "roundabout", "rotary", "bundaran", "take the", "ambil jalan keluar")) {
+        if (PAT_ROUNDABOUT.matcher(s).find()) {
             return Kind.ROUNDABOUT;
         }
-        if (contains(s, "arriv", "destination", "tiba", "sampai di tujuan", "tujuan anda")) {
+        if (PAT_ARRIVE.matcher(s).find()) {
             return Kind.ARRIVE;
         }
-        boolean slight = contains(s, "slight", "sedikit", "bear ", "keep left", "keep right",
-                "tetap di");
-        boolean left = contains(s, "left", "kiri");
-        boolean right = contains(s, "right", "kanan");
+
+        boolean slight = PAT_SLIGHT.matcher(s).find();
+        boolean left = PAT_LEFT.matcher(s).find();
+        boolean right = PAT_RIGHT.matcher(s).find();
 
         if (slight && left) return Kind.SLIGHT_LEFT;
         if (slight && right) return Kind.SLIGHT_RIGHT;
         if (left) return Kind.LEFT;
         if (right) return Kind.RIGHT;
-        return Kind.STRAIGHT;
+        if (PAT_STRAIGHT.matcher(s).find()) return Kind.STRAIGHT;
+        return null;
+    }
+
+    public static Kind of(String instruction) {
+        Kind k = ofOrNull(instruction);
+        return k != null ? k : Kind.STRAIGHT;
     }
 
     private static boolean contains(String haystack, String... needles) {
