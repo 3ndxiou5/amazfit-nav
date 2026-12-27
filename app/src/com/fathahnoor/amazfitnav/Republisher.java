@@ -25,7 +25,7 @@ public final class Republisher {
     static final long[] BUZZ = {0, 300, 150, 300};
     static final String CHANNEL_LOUD = "nav_loud";
 
-    private static final long MIN_UNKNOWN_COOLDOWN_MS = 60_000L; // 1 menit untuk jarak tidak terbaca / sangat dekat
+    private static final long MIN_UNKNOWN_COOLDOWN_MS = 60_000L;
     private static final int PROGRESS_BAR_SLOTS = 6;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -35,7 +35,6 @@ public final class Republisher {
     private static String lastSecondTag = null;
     private static int seq = 0;
 
-    // State filter anti-spam & progress bar
     private static Maneuver.Kind lastKind = null;
     private static String lastRoad = "";
     private static int lastNotifiedMeters = -1;
@@ -67,19 +66,19 @@ public final class Republisher {
         nm.createNotificationChannel(loud);
     }
 
-    public static void publish(Context ctx, MapsParser.NavInfo info,
-                               boolean alert, boolean loud) {
-        publish(ctx, info, alert, loud, false);
+    public static boolean publish(Context ctx, MapsParser.NavInfo info,
+                                  boolean alert, boolean loud) {
+        return publish(ctx, info, alert, loud, false);
     }
 
-    public static void publish(Context ctx, MapsParser.NavInfo info,
-                               boolean alert, boolean loud, boolean probe) {
+    public static boolean publish(Context ctx, MapsParser.NavInfo info,
+                                  boolean alert, boolean loud, boolean probe) {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
-        if (nm == null) return;
+        if (nm == null) return false;
         ensureChannels(ctx);
         NavState.ensureLoaded(ctx);
 
-        Maneuver.Kind kind = Maneuver.of(info.instruction);
+        Maneuver.Kind kind = info.resolvedKind();
         boolean isId = Maneuver.isIndonesian(info.instruction);
         int style = NavState.notificationStyle;
         String glyph = kind.glyphFor(style, isId);
@@ -88,11 +87,10 @@ public final class Republisher {
         int currentMeters = resolveMeters(info);
         long now = System.currentTimeMillis();
 
-        // Terapkan filter anti-spam untuk navigasi nyata (bukan tombol tes/probe)
         if (!probe) {
             if (!shouldNotifyWatch(kind, road, currentMeters, now)) {
                 NavState.lastEvent = "skip (" + kind.name() + " " + info.distance + ")";
-                return;
+                return false;
             }
             boolean sameDirection = (lastKind == kind) && road.equalsIgnoreCase(lastRoad);
             if (!sameDirection || legStartMeters <= 0 || currentMeters > legStartMeters) {
@@ -142,12 +140,13 @@ public final class Republisher {
             };
             MAIN.postDelayed(pendingSecondAlert, delayMs);
         }
+        return true;
     }
 
     private static String buildProgressBar(Maneuver.Kind kind, int currentMeters, boolean probe) {
         if (!NavState.progressBarEnabled || kind == Maneuver.Kind.ARRIVE) return "";
         if (probe) {
-            return formatDots(3); // preview 50% (●●●○○○) saat tes/probe
+            return formatDots(3);
         }
         if (currentMeters < 0 || legStartMeters <= 0) return "";
         double progress = 1.0 - ((double) currentMeters / (double) legStartMeters);
@@ -161,7 +160,7 @@ public final class Republisher {
     private static String formatDots(int filled) {
         StringBuilder sb = new StringBuilder(PROGRESS_BAR_SLOTS);
         for (int i = 0; i < PROGRESS_BAR_SLOTS; i++) {
-            sb.append(i < filled ? '\u25cf' : '\u25cb'); // ● dan ○
+            sb.append(i < filled ? '\u25cf' : '\u25cb');
         }
         return sb.toString();
     }
