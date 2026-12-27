@@ -3,6 +3,9 @@ package com.fathahnoor.amazfitnav;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -10,9 +13,12 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
@@ -29,6 +35,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 
 /** Diagnostics + switches. No external dependencies: builds fully offline. */
@@ -36,6 +48,7 @@ public class MainActivity extends Activity {
 
     private static final String SPLASH_TEXT = "original code : fathahnoor, mod : sekenmen";
     private static final String PROMO_URL = "https://s.shopee.co.id/1BOtoX5t5P";
+    private static final int MAX_CLIPBOARD_CHARS = 60_000;
     private static boolean splashShown = false;
 
     private boolean darkMode = false;
@@ -151,7 +164,7 @@ public class MainActivity extends Activity {
         scroll.setClipToPadding(false);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
             int top, bottom, left, right;
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets sys = insets.getInsets(
                         android.view.WindowInsets.Type.systemBars());
                 top = sys.top;
@@ -230,6 +243,13 @@ public class MainActivity extends Activity {
                 gridButton("8. Style\nSettings", v -> showSelectStyleDialog())
         ));
 
+        // Baris 4 (3 kolom): Export, Copy & Clear rawDump log
+        root.addView(buttonRow(
+                gridButton("9. Export\nLog", v -> exportRawLog()),
+                gridButton("10. Copy\nLog", v -> copyRawLog()),
+                gridButton("11. Clear\nLog", v -> confirmClearLog())
+        ));
+
         dump = new TextView(this);
         dump.setTextSize(10.5f);
         dump.setTextColor(darkMode ? 0xFF9E9E9E : Color.DKGRAY);
@@ -237,6 +257,118 @@ public class MainActivity extends Activity {
         root.addView(dump);
 
         return scroll;
+    }
+
+    private void exportRawLog() {
+        new Thread(() -> {
+            String content = NavState.readAllLogs(this);
+            if (content.trim().isEmpty()) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(this, "Belum ada rawDump yang terekam", Toast.LENGTH_SHORT).show();
+                });
+                return;
+            }
+
+            String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            String fileName = "watchmaps_rawdump_" + stamp + ".txt";
+            String savedLocation;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS + "/WatchMaps");
+                    Uri uri = getContentResolver().insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        throw new Exception("Gagal membuat file di Downloads");
+                    }
+                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                        if (os == null) throw new Exception("OutputStream tidak tersedia");
+                        os.write(content.getBytes(StandardCharsets.UTF_8));
+                    }
+                    savedLocation = "Downloads/WatchMaps/" + fileName;
+                } else {
+                    File base = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    File dir = new File(base, "WatchMaps");
+                    if (!dir.exists()) dir.mkdirs();
+                    File outFile = new File(dir, fileName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(content.getBytes(StandardCharsets.UTF_8));
+                    }
+                    savedLocation = outFile.getAbsolutePath();
+                }
+
+                final String finalPath = savedLocation;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    NavState.lastEvent = "log saved: " + fileName;
+                    Toast.makeText(this, "Tersimpan di " + finalPath, Toast.LENGTH_LONG).show();
+                    render();
+                });
+            } catch (Throwable t) {
+                final String err = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    NavState.lastEvent = "export log failed: " + err;
+                    Toast.makeText(this, "Gagal simpan log: " + err, Toast.LENGTH_LONG).show();
+                    render();
+                });
+            }
+        }).start();
+    }
+
+    private void copyRawLog() {
+        new Thread(() -> {
+            String content = NavState.readAllLogs(this);
+            if (content.trim().isEmpty()) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(this, "Belum ada rawDump yang terekam", Toast.LENGTH_SHORT).show();
+                });
+                return;
+            }
+            boolean trimmed = false;
+            String clipText = content;
+            if (clipText.length() > MAX_CLIPBOARD_CHARS) {
+                clipText = "...[dipotong, menampilkan bagian terbaru]...\n"
+                        + clipText.substring(clipText.length() - MAX_CLIPBOARD_CHARS);
+                trimmed = true;
+            }
+            final String finalText = clipText;
+            final boolean wasTrimmed = trimmed;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                try {
+                    ClipboardManager cm = getSystemService(ClipboardManager.class);
+                    if (cm == null) throw new Exception("ClipboardManager kosong");
+                    cm.setPrimaryClip(ClipData.newPlainText("WatchMaps rawDump", finalText));
+                    NavState.lastEvent = "log copied (" + finalText.length() + " chars)";
+                    Toast.makeText(this,
+                            wasTrimmed ? "Log terbaru disalin (sebagian dipotong)" : "Log disalin ke clipboard",
+                            Toast.LENGTH_SHORT).show();
+                    render();
+                } catch (Throwable t) {
+                    Toast.makeText(this, "Gagal menyalin log", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
+    private void confirmClearLog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Hapus riwayat rawDump?")
+                .setMessage("Semua catatan rawDump yang tersimpan di aplikasi akan dihapus.")
+                .setPositiveButton("Hapus", (d, w) -> {
+                    NavState.clearLogs(this);
+                    NavState.lastEvent = "rawDump log cleared";
+                    Toast.makeText(this, "Log dihapus", Toast.LENGTH_SHORT).show();
+                    render();
+                })
+                .setNegativeButton("Batal", null)
+                .show();
     }
 
     private LinearLayout buttonRow(Button b1, Button b2, Button b3) {
@@ -463,6 +595,13 @@ public class MainActivity extends Activity {
         return String.format(Locale.US, "%.1f", ms / 1000.0);
     }
 
+    private static String formatBytes(long bytes) {
+        if (bytes >= 1024L) {
+            return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        }
+        return bytes + " B";
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -502,6 +641,7 @@ public class MainActivity extends Activity {
         String listener = isListenerEnabled() ? "GRANTED" : "NOT granted";
         AudioManager am = getSystemService(AudioManager.class);
         boolean music = am != null && am.isMusicActive();
+        long logBytes = NavState.getLogSizeBytes(this);
 
         StringBuilder sb = new StringBuilder();
         sb.append("notification access : ").append(listener).append('\n');
@@ -510,12 +650,17 @@ public class MainActivity extends Activity {
         sb.append("progress bar        : ").append(NavState.progressBarEnabled ? "ON" : "OFF").append('\n');
         sb.append("getar 2x kanan      : ").append(NavState.doubleAlertRight
                 ? ("ON (" + formatSeconds(NavState.doubleAlertDelayMs) + " dtk)") : "OFF").append('\n');
+        sb.append("rawdump log         : ").append(NavState.logCount)
+                .append(" sesi ini (").append(formatBytes(logBytes)).append(")\n");
         sb.append("isMusicActive()     : ").append(music).append('\n');
         sb.append("media bridge        : ").append(NavState.mediaBridgeOn ? "on" : "off").append('\n');
         sb.append("phone sound         : ").append(NavState.loudChannel ? "on" : "off").append('\n');
         sb.append("published           : ").append(NavState.published).append('\n');
         sb.append("last event          : ").append(NavState.lastEvent).append('\n');
         sb.append('\n');
+        sb.append("resolved kind       : ").append(orDash(NavState.resolvedKindName))
+                .append(" (").append(orDash(NavState.kindSource)).append(")\n");
+        sb.append("icon detect         : ").append(orDash(NavState.iconDebug)).append('\n');
         sb.append("maps instruction    : ").append(orDash(NavState.instruction)).append('\n');
         sb.append("distance            : ").append(orDash(NavState.distance)).append('\n');
         sb.append("eta                 : ").append(orDash(NavState.eta));
