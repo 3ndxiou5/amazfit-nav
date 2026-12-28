@@ -559,7 +559,7 @@ public final class MapsParser {
         String art = buildIconAscii(pixels, minX, maxX, minY, maxY);
         info.iconArt = art;
 
-        // 1. Lingkaran / bundaran memiliki lubang tertutup di bagian dalam
+                // 1. Ikon dengan lubang tertutup: pin tujuan (ARRIVE), bundaran (ROUNDABOUT), atau UTURN
         if (hole.count >= MIN_HOLE_PIXELS) {
             double holeCx = (double) hole.sumX / hole.count;
             int belowStart = Math.min(maxY, hole.maxY + 3);
@@ -567,13 +567,22 @@ public final class MapsParser {
             for (int y = belowStart; y <= maxY; y++) {
                 if (hasInteriorSplit(runsByRow[y], minX, maxX)) belowSplitRows++;
             }
-            Maneuver.Kind kind = (belowSplitRows >= 3) ? Maneuver.Kind.UTURN : Maneuver.Kind.ROUNDABOUT;
             double reachDiff = (maxX - holeCx) - (holeCx - minX);
+            Maneuver.Kind kind;
+            if (hole.count >= 60 && holeCx < 12.5 && reachDiff >= 8.0) {
+                // Pin lokasi di kiri atas + tanda finis di kanan bawah (alpha:7ae7e12f)
+                kind = Maneuver.Kind.ARRIVE;
+            } else if (hole.count < 45 && belowSplitRows >= 4 && Math.abs(reachDiff) < 4.0) {
+                kind = Maneuver.Kind.UTURN;
+            } else {
+                kind = Maneuver.Kind.ROUNDABOUT;
+            }
             info.iconDebug = String.format(Locale.US,
                     "mode=%s px=%d w=%d h=%d hole=%d hCx=%.1f bSplit=%d rDiff=%.1f -> %s",
                     mode, totalOn, width, height, hole.count, holeCx, belowSplitRows, reachDiff, kind.name());
             return kind;
         }
+
 
         // 2. U-turn: jembatan lengkung atas + 2 kaki paralel tengah-bawah + celah bawah terbuka
         StringBuilder archNote = new StringBuilder();
