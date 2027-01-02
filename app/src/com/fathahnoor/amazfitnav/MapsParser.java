@@ -569,7 +569,7 @@ public final class MapsParser {
             }
             double reachDiff = (maxX - holeCx) - (holeCx - minX);
             Maneuver.Kind kind;
-            if (hole.count >= 60 && holeCx < 12.5 && reachDiff >= 8.0) {
+            if (hole.count >= 60 && Math.abs(reachDiff) >= 8.0) {
                 // Pin lokasi di kiri atas + tanda finis di kanan bawah (alpha:7ae7e12f)
                 kind = Maneuver.Kind.ARRIVE;
             } else if (hole.count < 45 && belowSplitRows >= 4 && Math.abs(reachDiff) < 4.0) {
