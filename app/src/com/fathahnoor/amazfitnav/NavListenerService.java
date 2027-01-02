@@ -77,17 +77,23 @@ public class NavListenerService extends NotificationListenerService {
             Log.i(TAG, "maps nav extras:\n" + info.dump);
         }
 
-        if (info.instruction.toLowerCase(Locale.ROOT).startsWith("starting")) {
+        String instLower = info.instruction.toLowerCase(Locale.ROOT);
+        if (instLower.startsWith("starting") || instLower.startsWith("rerouting")) {
             NavState.recordRawLog(this, "skip-starting", kind.name(), info.kindSource,
                     info.instruction, info.distance, info.eta, info.iconDebug, info.dump);
             return;
         }
-        if (kind == Maneuver.Kind.ARRIVE
-                && (info.totalRemainingMeters < 0 || info.totalRemainingMeters > 80)) {
-            NavState.recordRawLog(this, "skip-arrive-far", kind.name(), info.kindSource,
-                    info.instruction, info.distance, info.eta, info.iconDebug, info.dump);
-            return;
+        if (kind == Maneuver.Kind.ARRIVE && !"icon".equals(info.kindSource)) {
+            int rem = info.totalRemainingMeters >= 0
+                    ? info.totalRemainingMeters
+                    : info.distanceToTurnMeters;
+            if (rem < 0 || rem > 80) {
+                NavState.recordRawLog(this, "skip-arrive-far", kind.name(), info.kindSource,
+                        info.instruction, info.distance, info.eta, info.iconDebug, info.dump);
+                return;
+            }
         }
+
 
         boolean turnChanged = !turnKey.equals(lastTurnKey);
         int meters = info.distanceToTurnMeters;
